@@ -1,0 +1,34 @@
+# ChromaOS
+
+**Universal bare-metal builder & portability layer for running FydeOS (VMware ARM64) and mainline Linux desktops on Android hardware.**
+
+Part of [**Project ChromaOS**](https://github.com/Project-ChromaOS).
+
+## Why This Exists
+
+Rebuilding ChromiumOS/FydeOS from full source for every smartphone and tablet requires hundreds of gigabytes of storage and immense build infrastructure. **ChromaOS** takes an unmodified official **FydeOS for VMware (ARM64)** disk image (`.vmdk` / `.ova`) and turns it into a device-ready bare-metal release by cleanly separating four layers:
+
+1. **Universal `initramfs` (`initramfs/init.c`)**:
+   - Cmdline-driven ARM64 static `/init` supporting **loopback images** on NTFS (`win_data`), ext4/f2fs (`userdata`), or exFAT/FAT32, AND **direct raw GPT partitions** (`chroma.rootdev=PARTLABEL=...`).
+2. **Surgical Runtime Patchers (`common/patchers.py`)**:
+   - Dynamically patches `libbrillo-storage.so` (`loop.max_part=15` minor shift `lsr w1, wN, #4`), wraps `/sbin/chromeos_startup`, configures ARC++ `config.json` for mainline Linux (`binderfs`, `/run/arc/bpf`, `sdcardfs_stub`), and injects device-declared early DRM probes without storing proprietary patched binaries in Git.
+3. **SoC GPU Profiles (`soc/`)**:
+   - Reusable Mesa / Freedreno / Turnip / `minigbm` userland overlays shared across all devices using the same GPU family (e.g., `soc/qcom-adreno`).
+4. **Declarative Device Repositories (`device-<vendor>-<codename>`)**:
+   - Driven solely by `device.yaml` + kernel `Image`/DTB/modules + firmware + UCM2/Upstart hardware helpers.
+
+## Quick Build
+
+```bash
+sudo python3 tools/chroma-build.py \
+  --vmware /path/to/chromiumos.vmdk \
+  --device ../device-xiaomi-piano \
+  --mode loopback \
+  --size-gb 20 \
+  --gzip \
+  --out ./dist/xiaomi-piano
+```
+
+Use `--mode raw` to build a single self-contained GPT disk image (`chroma-<codename>.img`) ready to `dd` to USB/SD or a dedicated flash block device.
+
+See [`docs/PORTING_GUIDE.md`](docs/PORTING_GUIDE.md) to port a new device.

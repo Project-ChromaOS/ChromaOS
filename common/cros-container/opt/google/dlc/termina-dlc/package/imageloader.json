@@ -1,0 +1,15 @@
+{
+  "fs-type": "ext4",
+  "id": "termina-dlc",
+  "image-sha256-hash": "0000000000000000000000000000000000000000000000000000000000000000",
+  "image-type": "dlc",
+  "is-removable": true,
+  "manifest-version": 1,
+  "name": "termina-dlc",
+  "package": "package",
+  "pre-allocated-size": "1048576",
+  "preload-allowed": false,
+  "size": "1048576",
+  "table-sha256-hash": "0000000000000000000000000000000000000000000000000000000000000000",
+  "version": "16700.56.23"
+}

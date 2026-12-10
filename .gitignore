@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+*.raw
+*.img.gz
+dist/
+work/
+*.tmp
+.DS_Store

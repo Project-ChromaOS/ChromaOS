@@ -1,8 +1,22 @@
 # ChromaOS
 
+[![CI](https://github.com/Project-ChromaOS/ChromaOS/actions/workflows/ci.yml/badge.svg)](https://github.com/Project-ChromaOS/ChromaOS/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+![Arch: ARM64](https://img.shields.io/badge/Arch-ARM64-informational)
+
 **Universal bare-metal builder & portability layer for running FydeOS (VMware ARM64) and mainline Linux desktops on Android hardware.**
 
-Part of [**Project ChromaOS**](https://github.com/Project-ChromaOS).
+Part of [**Project ChromaOS**](https://github.com/Project-ChromaOS) · [**Porting Handbook**](https://github.com/Project-ChromaOS/docs)
+
+```mermaid
+flowchart LR
+  VM["Official FydeOS VMware (.vmdk/.ova)"] --> Builder["tools/chroma-build.py"]
+  Dev["device.yaml + Image/DTB/modules"] --> Builder
+  FW["Project-ChromaOS/firmware (firmware_sets)"] --> Builder
+  SoC["soc/<gpu_profile> (Mesa/Turnip/minigbm)"] --> Builder
+  CC["cros-container (unshare + pivot_root)"] --> Builder
+  Builder --> Out["Verified Release (esp/ + fydeos.img or raw GPT)"]
+```
 
 ## Why This Exists
 

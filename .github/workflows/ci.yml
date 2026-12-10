@@ -15,7 +15,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            gcc-aarch64-linux-gnu cpio gzip python3-yaml
+            gcc-aarch64-linux-gnu libc6-dev-arm64-cross cpio gzip python3-yaml
 
       - name: Build universal ARM64 initramfs
         run: bash initramfs/build_initrd.sh /tmp/initrd-test.img

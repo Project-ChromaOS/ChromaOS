@@ -94,6 +94,10 @@ def validate_device_dir(device_dir: Path, strict_files: bool = False) -> list[st
     if not isinstance(kver, str) or not kver.strip():
         errors.append("kernel.version must be a non-empty string")
 
+    fw_sets = kernel.get("firmware_sets")
+    if fw_sets is not None and (not isinstance(fw_sets, list) or not all(isinstance(x, str) and x.strip() for x in fw_sets)):
+        errors.append("kernel.firmware_sets must be a list of non-empty strings")
+
     android = cfg.get("android")
     if isinstance(android, dict) and "dri_devices" in android:
         dri = android["dri_devices"]
@@ -114,6 +118,11 @@ def validate_device_dir(device_dir: Path, strict_files: bool = False) -> list[st
         for rel in (boot.get("kernel"), boot.get("dtb"), boot.get("uefi"), boot.get("dtbo"), kernel.get("modules"), kernel.get("firmware")):
             if rel and not (device_dir / str(rel)).exists():
                 errors.append(f"Referenced asset does not exist: {rel}")
+        fw_repo = CHROMA_ROOT.parent / "firmware"
+        if fw_sets and fw_repo.is_dir():
+            for rel_set in fw_sets:
+                if not (fw_repo / str(rel_set)).is_dir():
+                    errors.append(f"Referenced firmware_set not found under {fw_repo}: {rel_set}")
 
     return errors
 

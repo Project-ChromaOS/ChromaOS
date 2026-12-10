@@ -385,6 +385,7 @@ def main() -> int:
     ap.add_argument("--size-gb", type=int, default=20, help="Target disk size in GiB (default: 20)")
     ap.add_argument("--linux-rootfs", type=Path, help="Optional Debian 13 ARM64 rootfs tarball/dir to pre-bake into STATE/debian13/rootfs")
     ap.add_argument("--cros-container", type=Path, help="Optional path to standalone cros-container repo")
+    ap.add_argument("--firmware-repo", type=Path, help="Optional path to shared Project-ChromaOS/firmware repo")
     ap.add_argument("--gzip", action="store_true", help="Compress output .img to .img.gz")
     ap.add_argument("--keep-work", action="store_true", help="Keep temporary working directory")
     args = ap.parse_args()
@@ -426,8 +427,22 @@ def main() -> int:
                 else:
                     extract_archive(mods_src, rootfs / "lib/modules")
 
+            fw_sets = cfg["kernel"].get("firmware_sets") or []
+            fw_repo = args.firmware_repo.resolve() if args.firmware_repo else (CHROMA_ROOT.parent / "firmware")
+            if fw_sets:
+                if not fw_repo.is_dir():
+                    if not cfg["kernel"].get("firmware"):
+                        raise RuntimeError(f"kernel.firmware_sets specified but firmware repo not found at {fw_repo}")
+                else:
+                    for rel_set in fw_sets:
+                        set_src = (fw_repo / rel_set).resolve()
+                        if not set_src.is_dir() or fw_repo.resolve() not in set_src.parents:
+                            raise RuntimeError(f"Firmware set {rel_set!r} not found under {fw_repo}")
+                        copy_tree(set_src, rootfs / "lib/firmware")
+                    print(f"  staged {len(fw_sets)} firmware set(s) from {fw_repo}")
+
             fw_spec = cfg["kernel"].get("firmware")
-            if fw_spec:
+            if fw_spec and (device_dir / fw_spec).exists():
                 fw_src = device_dir / fw_spec
                 if fw_src.is_dir():
                     copy_tree(fw_src, rootfs / "lib/firmware")

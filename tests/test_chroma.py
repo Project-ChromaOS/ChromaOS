@@ -245,6 +245,27 @@ class TestGPTAndValidator(unittest.TestCase):
             raw_bls = (raw_esp / "loader/entries/chroma-piano.conf").read_text(encoding="utf-8")
             self.assertIn("chroma.rootdev=PARTLABEL=ROOT-A", raw_bls)
 
+    def test_validate_firmware_sets(self):
+        with tempfile.TemporaryDirectory() as td:
+            dev = Path(td)
+            manifest = {
+                "device": {"vendor": "xiaomi", "codename": "piano", "soc": "sm8750"},
+                "boot": {"kernel": "kernel/Image", "dtb": "kernel/b.dtb", "esp_subdir": "fydeos"},
+                "kernel": {
+                    "version": "7.4.0",
+                    "firmware_sets": ["common/regulatory", "soc/qcom-sm8750"],
+                },
+            }
+            import yaml  # type: ignore
+
+            (dev / "device.yaml").write_text(yaml.safe_dump(manifest), encoding="utf-8")
+            self.assertEqual(validate_device.validate_device_dir(dev, strict_files=False), [])
+
+            manifest["kernel"]["firmware_sets"] = "common/regulatory"
+            (dev / "device.yaml").write_text(yaml.safe_dump(manifest), encoding="utf-8")
+            errs = validate_device.validate_device_dir(dev, strict_files=False)
+            self.assertTrue(any("firmware_sets" in e for e in errs))
+
 
 if __name__ == "__main__":
     unittest.main()

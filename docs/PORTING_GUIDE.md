@@ -1,8 +1,12 @@
 # Device Porting Guide
 
-To bring up a new ARM64 Android tablet or phone on **Project ChromaOS**, scaffold a `device-<vendor>-<codename>` repository with `tools/new-device.py`:
+To bring up a new ARM64 Android tablet or phone on **Project ChromaOS**, use [`Project-ChromaOS/build`](https://github.com/Project-ChromaOS/build) (`TASK=new-board`) or `tools/new-device.py` directly:
 
 ```bash
+# Recommended (scaffolds both device-<vendor>-<codename> and build/boards/<vendor>-<codename>.yaml):
+../build/compile.sh TASK=new-board --vendor <vendor> --codename <codename> --soc <soc> --gpu-profile generic-drm
+
+# Or standalone inside ChromaOS:
 python3 tools/new-device.py \
   --vendor <vendor> \
   --codename <codename> \
@@ -12,6 +16,8 @@ python3 tools/new-device.py \
 ```
 
 ChromaOS supports both **boot-image injected UEFI + Visor** (`boot.bootmgr: external`, as used by [`Project-ChromaOS/UEFI-ChromaOS`](https://github.com/Project-ChromaOS/UEFI-ChromaOS) based on [`android_device_xiaomi_piano-uefi`](https://github.com/xiaomi-pad-8-pro-development/android_device_xiaomi_piano-uefi)) and standalone **`uefi.img` + `systemd-boot`** (`boot.bootmgr: systemd-boot`).
+
+For wireless/SoC/board microcode, declare shared `kernel.firmware_sets` from [`Project-ChromaOS/firmware`](https://github.com/Project-ChromaOS/firmware) in `device.yaml` instead of duplicating `firmware.tar.zst`.
 
 ## Minimal `device-<vendor>-<codename>` Layout
 

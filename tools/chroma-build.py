@@ -212,7 +212,7 @@ def convert_input_to_raw(src: Path, raw_dst: Path, work_dir: Path) -> None:
         ova_dir = work_dir / "ova"
         ova_dir.mkdir(parents=True, exist_ok=True)
         run(["tar", "-xf", str(src), "-C", str(ova_dir)])
-        vmdks = sorted(ova_dir.glob("*.vmdk"))
+        vmdks = sorted(ova_dir.rglob("*.vmdk"))
         if not vmdks:
             raise RuntimeError(f"No .vmdk found inside {src}")
         src = vmdks[0]

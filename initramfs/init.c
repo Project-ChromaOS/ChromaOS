@@ -446,10 +446,11 @@ int main(int argc, char **argv) {
     if (!direct_mode) {
         if (access("/newroot/mnt/windata", F_OK) == 0)
             mount("/mnt/host", "/newroot/mnt/windata", NULL, MS_MOVE, NULL);
-        else if (access("/newroot/mnt", F_OK) == 0) {
-            mkdir("/newroot/mnt/chroma_host", 0755);
+        else if (access("/newroot/mnt/chroma_host", F_OK) == 0)
             mount("/mnt/host", "/newroot/mnt/chroma_host", NULL, MS_MOVE, NULL);
-        }
+        else if (access("/newroot/mnt", F_OK) == 0 &&
+                 mkdir("/newroot/mnt/chroma_host", 0755) == 0)
+            mount("/mnt/host", "/newroot/mnt/chroma_host", NULL, MS_MOVE, NULL);
     }
 
     if (kmsg_fd >= 0) {

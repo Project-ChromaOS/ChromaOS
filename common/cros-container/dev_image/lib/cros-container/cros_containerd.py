@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
-import os
-import sys
 import json
+import os
 import shlex
 import socket
 import struct
 import subprocess
+import sys
 import threading
+
 import dbus
-import dbus.service
 import dbus.mainloop.glib
+import dbus.service
 from gi.repository import GLib
 
-sys.path.insert(0, "/usr/local/lib/cros-container")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pb
-from container_mgr import ContainerManager, ROOT_SRC, ROOT_MNT
+from container_mgr import ContainerManager, ROOT_MNT, ROOT_SRC
 
 STATE_FILE = "/mnt/stateful_partition/debian13/state.json"
 TERMINA_DLC_ROOT = "/run/imageloader/termina-dlc/package/root"
@@ -27,10 +28,11 @@ def log(msg):
 
 
 def load_state():
+    has_rootfs = os.path.exists(os.path.join(ROOT_SRC, "bin/bash"))
     default = {
         "dlc_installed": False,
         "disk_created": True,
-        "container_created": True,
+        "container_created": has_rootfs,
         "owner_id": "",
         "username": "chronos",
         "disk_size": 10 * 1024 * 1024 * 1024,
@@ -53,46 +55,48 @@ def save_state(st):
 def encode_dlc_state(dlc_id, installed=True):
     if installed:
         return (
-            pb.f_varint(1, 2) +
-            pb.f_bytes(2, dlc_id) +
-            pb.f_bytes(3, TERMINA_DLC_ROOT) +
-            pb.f_double(4, 1.0) +
-            pb.f_bytes(5, "org.chromium.DlcServiceInterface.NONE") +
-            pb.f_bool(6, True) +
-            pb.f_bytes(7, ROOT_SRC)
+            pb.f_varint(1, 2)
+            + pb.f_bytes(2, dlc_id)
+            + pb.f_bytes(3, TERMINA_DLC_ROOT)
+            + pb.f_double(4, 1.0)
+            + pb.f_bytes(5, "org.chromium.DlcServiceInterface.NONE")
+            + pb.f_bool(6, True)
+            + pb.f_bytes(7, ROOT_SRC)
         )
     return (
-        pb.f_varint(1, 0) +
-        pb.f_bytes(2, dlc_id) +
-        pb.f_double(4, 0.0) +
-        pb.f_bytes(5, "org.chromium.DlcServiceInterface.NONE")
+        pb.f_varint(1, 0)
+        + pb.f_bytes(2, dlc_id)
+        + pb.f_double(4, 0.0)
+        + pb.f_bytes(5, "org.chromium.DlcServiceInterface.NONE")
     )
 
 
 def encode_os_release():
     return (
-        pb.f_bytes(1, "Debian GNU/Linux 13 (trixie)") +
-        pb.f_bytes(2, "Debian GNU/Linux") +
-        pb.f_bytes(3, "13 (trixie)") +
-        pb.f_bytes(4, "13") +
-        pb.f_bytes(5, "debian")
+        pb.f_bytes(1, "Debian GNU/Linux 13 (trixie)")
+        + pb.f_bytes(2, "Debian GNU/Linux")
+        + pb.f_bytes(3, "13 (trixie)")
+        + pb.f_bytes(4, "13")
+        + pb.f_bytes(5, "debian")
     )
 
 
 def encode_vm_info(pid, handle=1):
     ip_int = struct.unpack("!I", socket.inet_aton("100.115.92.2"))[0]
     return (
-        pb.f_fixed32(1, ip_int) +
-        pb.f_varint(2, 3) +
-        pb.f_varint(3, pid) +
-        pb.f_varint(4, handle) +
-        pb.f_bytes(5, "cros-container-token") +
-        pb.f_varint(6, 0)
+        pb.f_fixed32(1, ip_int)
+        + pb.f_varint(2, 3)
+        + pb.f_varint(3, pid)
+        + pb.f_varint(4, handle)
+        + pb.f_bytes(5, "cros-container-token")
+        + pb.f_varint(6, 0)
     )
 
 
 def dir_disk_usage():
-    st = os.statvfs(ROOT_SRC)
+    os.makedirs(os.path.dirname(ROOT_SRC), exist_ok=True)
+    target = ROOT_SRC if os.path.exists(ROOT_SRC) else os.path.dirname(ROOT_SRC)
+    st = os.statvfs(target)
     avail = st.f_bavail * st.f_frsize
     used = 700 * 1024 * 1024
     return used, avail
@@ -162,11 +166,11 @@ class DlcServiceProxy(dbus.service.Object):
         raw = bytes(self._real_iface().GetExistingDlcs())
         if self.state.get("dlc_installed"):
             info = (
-                pb.f_bytes(1, "termina-dlc") +
-                pb.f_bytes(2, "Termina Container (Debian 13)") +
-                pb.f_bytes(3, "Native ARM64 Debian 13 trixie Linux container") +
-                pb.f_varint(4, 700 * 1024 * 1024) +
-                pb.f_bool(5, True)
+                pb.f_bytes(1, "termina-dlc")
+                + pb.f_bytes(2, "Termina Container (Debian 13)")
+                + pb.f_bytes(3, "Native ARM64 Debian 13 trixie Linux container")
+                + pb.f_varint(4, 700 * 1024 * 1024)
+                + pb.f_bool(5, True)
             )
             raw = raw + pb.f_bytes(1, info)
         return dbus.ByteArray(raw)
@@ -189,16 +193,20 @@ class VmConciergeService(dbus.service.Object):
         self.cicerone = cicerone
 
     @dbus.service.signal("org.chromium.VmConcierge", signature="ay")
-    def VmStartedSignal(self, data): pass
+    def VmStartedSignal(self, data):
+        pass
 
     @dbus.service.signal("org.chromium.VmConcierge", signature="ay")
-    def VmStoppedSignal(self, data): pass
+    def VmStoppedSignal(self, data):
+        pass
 
     @dbus.service.signal("org.chromium.VmConcierge", signature="ay")
-    def VmStoppingSignal(self, data): pass
+    def VmStoppingSignal(self, data):
+        pass
 
     @dbus.service.signal("org.chromium.VmConcierge", signature="ay")
-    def DiskImageProgress(self, data): pass
+    def DiskImageProgress(self, data):
+        pass
 
     @dbus.service.method("org.chromium.VmConcierge", in_signature="ay", out_signature="ay")
     def GetVmLaunchAllowed(self, req):
@@ -213,10 +221,10 @@ class VmConciergeService(dbus.service.Object):
         out = pb.f_bool_always(1, True)
         if self.mgr.is_running():
             ext = (
-                pb.f_bytes(1, "termina") +
-                pb.f_bytes(2, owner or self.state.get("owner_id", "")) +
-                pb.f_bytes(3, encode_vm_info(self.mgr.get_anchor_pid())) +
-                pb.f_varint(4, 2)
+                pb.f_bytes(1, "termina")
+                + pb.f_bytes(2, owner or self.state.get("owner_id", ""))
+                + pb.f_bytes(3, encode_vm_info(self.mgr.get_anchor_pid()))
+                + pb.f_varint(4, 2)
             )
             out += pb.f_bytes(3, ext)
         return dbus.ByteArray(out)
@@ -269,14 +277,14 @@ class VmConciergeService(dbus.service.Object):
         out = pb.f_bool_always(1, True)
         if self.state.get("disk_created", True):
             dinfo = (
-                pb.f_bytes(1, "termina") +
-                pb.f_varint(2, 0) +
-                pb.f_varint(3, used) +
-                pb.f_varint(4, used) +
-                pb.f_varint(5, avail) +
-                pb.f_varint(6, 0) +
-                pb.f_bytes(7, ROOT_SRC) +
-                pb.f_bool_always(8, False)
+                pb.f_bytes(1, "termina")
+                + pb.f_varint(2, 0)
+                + pb.f_varint(3, used)
+                + pb.f_varint(4, used)
+                + pb.f_varint(5, avail)
+                + pb.f_varint(6, 0)
+                + pb.f_bytes(7, ROOT_SRC)
+                + pb.f_bool_always(8, False)
             )
             out += pb.f_bytes(2, dinfo) + pb.f_varint(4, used)
         return dbus.ByteArray(out)
@@ -304,7 +312,13 @@ class VmConciergeService(dbus.service.Object):
         os.makedirs(TERMINA_DLC_ROOT, exist_ok=True)
         self.state["owner_id"] = owner
         save_state(self.state)
-        pid = self.mgr.start()
+
+        if os.path.exists(os.path.join(ROOT_SRC, "bin/bash")):
+            pid = self.mgr.start()
+        else:
+            # First-time setup: CreateLxdContainer will bootstrap Debian 13 rootfs;
+            # expose lightweight VM anchor status so Tremplin phase proceeds cleanly.
+            pid = os.getpid()
         vminfo = encode_vm_info(pid)
 
         def _emit():
@@ -334,7 +348,8 @@ class VmConciergeService(dbus.service.Object):
         f = pb.decode_fields(bytes(req))
         username = pb.get_str(f, 3) or self.state.get("username", "chronos")
         log(f"VmConcierge.SetUpVmUser username={username}")
-        self.mgr.ensure_user(username)
+        if os.path.exists(os.path.join(ROOT_SRC, "bin/bash")):
+            self.mgr.ensure_user(username)
         self.state["username"] = username
         save_state(self.state)
         return dbus.ByteArray(pb.f_bool_always(1, True) + pb.f_bytes(3, username))
@@ -362,10 +377,15 @@ class VmCiceroneService(dbus.service.Object):
         self.bus = bus
         self.mgr = mgr
         self.state = state
-        self._last_apps_sig = self._compute_apps_sig() if (state.get("container_created") and mgr.is_running()) else None
+        self._bootstrap_lock = threading.Lock()
+        self._last_apps_sig = (
+            self._compute_apps_sig() if (state.get("container_created") and mgr.is_running()) else None
+        )
         GLib.timeout_add_seconds(3, self._watch_apps)
         if state.get("container_created") and mgr.is_running():
-            GLib.timeout_add_seconds(1, lambda: (self.push_app_list("termina", "penguin", self.state.get("owner_id", "")), False)[1])
+            GLib.timeout_add_seconds(
+                1, lambda: (self.push_app_list("termina", "penguin", self.state.get("owner_id", "")), False)[1]
+            )
 
     def _compute_apps_sig(self):
         sig = []
@@ -398,31 +418,44 @@ class VmCiceroneService(dbus.service.Object):
         return True
 
     @dbus.service.signal("org.chromium.VmCicerone", signature="ay")
-    def TremplinStarted(self, data): pass
+    def TremplinStarted(self, data):
+        pass
 
     @dbus.service.signal("org.chromium.VmCicerone", signature="ay")
-    def StartLxdProgress(self, data): pass
+    def StartLxdProgress(self, data):
+        pass
 
     @dbus.service.signal("org.chromium.VmCicerone", signature="ay")
-    def LxdContainerCreated(self, data): pass
+    def LxdContainerCreated(self, data):
+        pass
 
     @dbus.service.signal("org.chromium.VmCicerone", signature="ay")
-    def LxdContainerDeleted(self, data): pass
+    def LxdContainerDownloading(self, data):
+        pass
 
     @dbus.service.signal("org.chromium.VmCicerone", signature="ay")
-    def LxdContainerStarting(self, data): pass
+    def LxdContainerDeleted(self, data):
+        pass
 
     @dbus.service.signal("org.chromium.VmCicerone", signature="ay")
-    def ContainerStarted(self, data): pass
+    def LxdContainerStarting(self, data):
+        pass
 
     @dbus.service.signal("org.chromium.VmCicerone", signature="ay")
-    def ContainerShutdown(self, data): pass
+    def ContainerStarted(self, data):
+        pass
 
     @dbus.service.signal("org.chromium.VmCicerone", signature="ay")
-    def InstallLinuxPackageProgress(self, data): pass
+    def ContainerShutdown(self, data):
+        pass
 
     @dbus.service.signal("org.chromium.VmCicerone", signature="ay")
-    def PendingAppListUpdates(self, data): pass
+    def InstallLinuxPackageProgress(self, data):
+        pass
+
+    @dbus.service.signal("org.chromium.VmCicerone", signature="ay")
+    def PendingAppListUpdates(self, data):
+        pass
 
     def emit_tremplin_started(self, vm_name, owner_id):
         log(f"Emit TremplinStarted vm={vm_name} owner={owner_id}")
@@ -445,11 +478,11 @@ class VmCiceroneService(dbus.service.Object):
             app_pb += pb.f_bool_always(13, False)
             app_msgs += pb.f_bytes(1, app_pb)
         alist = (
-            app_msgs +
-            pb.f_bytes(2, vm_name) +
-            pb.f_bytes(3, container_name) +
-            pb.f_bytes(4, owner_id) +
-            pb.f_varint(5, 0)
+            app_msgs
+            + pb.f_bytes(2, vm_name)
+            + pb.f_bytes(3, container_name)
+            + pb.f_bytes(4, owner_id)
+            + pb.f_varint(5, 0)
         )
         try:
             obj = self.bus.get_object("org.chromium.VmApplicationsService", "/org/chromium/VmApplicationsService")
@@ -481,20 +514,62 @@ class VmCiceroneService(dbus.service.Object):
         cname = pb.get_str(f, 2) or "penguin"
         owner = pb.get_str(f, 3) or self.state.get("owner_id", "")
         log(f"VmCicerone.CreateLxdContainer vm={vm_name} cname={cname} owner={owner}")
-        already = self.state.get("container_created", False)
-        self.state["container_created"] = True
         self.state["owner_id"] = owner
-        save_state(self.state)
-        if already:
-            return dbus.ByteArray(pb.f_varint(1, 2))
 
-        def _emit():
-            sig = pb.f_bytes(1, vm_name) + pb.f_bytes(2, cname) + pb.f_bytes(3, owner) + pb.f_varint(4, 1)
-            self.LxdContainerCreated(dbus.ByteArray(sig))
-            return False
+        if os.path.exists(os.path.join(ROOT_SRC, "bin/bash")):
+            self.state["container_created"] = True
+            save_state(self.state)
+            return dbus.ByteArray(pb.f_varint(1, 2))  # EXISTS
 
-        GLib.timeout_add(150, _emit)
-        return dbus.ByteArray(pb.f_varint(1, 1))
+        def _bootstrap_worker():
+            with self._bootstrap_lock:
+                try:
+                    def _prog(pct, msg):
+                        log(f"Bootstrap progress {pct}%: {msg}")
+                        def _emit_dl():
+                            sig = (
+                                pb.f_bytes(1, vm_name)
+                                + pb.f_bytes(2, cname)
+                                + pb.f_bytes(3, owner)
+                                + pb.f_varint(4, max(0, min(100, int(pct))))
+                            )
+                            self.LxdContainerDownloading(dbus.ByteArray(sig))
+                            return False
+                        GLib.idle_add(_emit_dl)
+
+                    self.mgr.bootstrap_rootfs(progress_cb=_prog)
+                    self.state["container_created"] = True
+                    save_state(self.state)
+
+                    def _emit_done():
+                        sig = (
+                            pb.f_bytes(1, vm_name)
+                            + pb.f_bytes(2, cname)
+                            + pb.f_bytes(3, owner)
+                            + pb.f_varint(4, 1)
+                        )
+                        self.LxdContainerCreated(dbus.ByteArray(sig))
+                        return False
+
+                    GLib.idle_add(_emit_done)
+                except Exception as exc:
+                    log(f"CreateLxdContainer bootstrap FAILED: {exc}")
+
+                    def _emit_fail():
+                        sig = (
+                            pb.f_bytes(1, vm_name)
+                            + pb.f_bytes(2, cname)
+                            + pb.f_bytes(3, owner)
+                            + pb.f_varint(4, 3)  # FAILED
+                            + pb.f_bytes(5, str(exc)[:300])
+                        )
+                        self.LxdContainerCreated(dbus.ByteArray(sig))
+                        return False
+
+                    GLib.idle_add(_emit_fail)
+
+        threading.Thread(target=_bootstrap_worker, daemon=True).start()
+        return dbus.ByteArray(pb.f_varint(1, 1))  # CREATING
 
     @dbus.service.method("org.chromium.VmCicerone", in_signature="ay", out_signature="ay")
     def DeleteLxdContainer(self, req):
@@ -522,6 +597,12 @@ class VmCiceroneService(dbus.service.Object):
         cname = pb.get_str(f, 2) or "penguin"
         owner = pb.get_str(f, 3) or self.state.get("owner_id", "")
         log(f"VmCicerone.StartLxdContainer vm={vm_name} cname={cname} owner={owner}")
+
+        if not os.path.exists(os.path.join(ROOT_SRC, "bin/bash")):
+            with self._bootstrap_lock:
+                if not os.path.exists(os.path.join(ROOT_SRC, "bin/bash")):
+                    self.mgr.bootstrap_rootfs()
+
         self.state["container_created"] = True
         self.state["owner_id"] = owner
         save_state(self.state)
@@ -531,13 +612,13 @@ class VmCiceroneService(dbus.service.Object):
 
         def _emit():
             sig = (
-                pb.f_bytes(1, vm_name) +
-                pb.f_bytes(2, cname) +
-                pb.f_bytes(3, owner) +
-                pb.f_bytes(4, username) +
-                pb.f_bytes(5, f"/home/{username}") +
-                pb.f_bytes(6, "100.115.92.2") +
-                pb.f_bytes(8, "cros-container-token")
+                pb.f_bytes(1, vm_name)
+                + pb.f_bytes(2, cname)
+                + pb.f_bytes(3, owner)
+                + pb.f_bytes(4, username)
+                + pb.f_bytes(5, f"/home/{username}")
+                + pb.f_bytes(6, "100.115.92.2")
+                + pb.f_bytes(8, "cros-container-token")
             )
             self.ContainerStarted(dbus.ByteArray(sig))
             self.push_app_list(vm_name, cname, owner)
@@ -569,7 +650,8 @@ class VmCiceroneService(dbus.service.Object):
         f = pb.decode_fields(bytes(req))
         u = pb.get_str(f, 4) or self.state.get("username", "chronos")
         log(f"VmCicerone.SetUpLxdContainerUser username={u}")
-        self.mgr.ensure_user(u)
+        if os.path.exists(os.path.join(ROOT_SRC, "bin/bash")):
+            self.mgr.ensure_user(u)
         self.state["username"] = u
         save_state(self.state)
         return dbus.ByteArray(pb.f_varint(1, 1) + pb.f_bytes(3, u))
@@ -589,13 +671,10 @@ class VmCiceroneService(dbus.service.Object):
         cats = app.get("categories", "").lower()
         exec_l = app.get("exec", "").lower()
         did_l = desktop_id.lower()
-        use_xwayland = (
-            "winrun" not in exec_l
-            and (
-                "game" in cats.split(";")
-                or any(k in exec_l for k in ("wine", "proton", "lutris", "gamescope", "steam"))
-                or any(k in did_l for k in ("steam", "lutris", "heroic"))
-            )
+        use_xwayland = "winrun" not in exec_l and (
+            "game" in cats.split(";")
+            or any(k in exec_l for k in ("wine", "proton", "lutris", "gamescope", "steam"))
+            or any(k in did_l for k in ("steam", "lutris", "heroic"))
         )
         if use_xwayland:
             self.mgr.exec_xwayland(parts)
@@ -629,7 +708,7 @@ class VmCiceroneService(dbus.service.Object):
 
     @dbus.service.method("org.chromium.VmCicerone", in_signature="ay", out_signature="ay")
     def ConfigureForArcSideload(self, req):
-        return dbus.ByteArray(pb.f_varint(1, 2))  # SUCCEEDED=2? Let's verify in next check
+        return dbus.ByteArray(pb.f_varint(1, 2))
 
     @dbus.service.method("org.chromium.VmCicerone", in_signature="ay", out_signature="ay")
     def ListRunningContainers(self, req):
@@ -658,11 +737,11 @@ class VmCiceroneService(dbus.service.Object):
         pkg_id = f"{meta.get('Package', 'pkg')};{meta.get('Version', '0')};{meta.get('Architecture', 'arm64')};installed"
         desc = meta.get("Description", "")
         return dbus.ByteArray(
-            pb.f_bool_always(1, True) +
-            pb.f_bytes(3, pkg_id) +
-            pb.f_bytes(5, desc) +
-            pb.f_bytes(6, meta.get("Homepage", "")) +
-            pb.f_bytes(7, desc.splitlines()[0] if desc else "")
+            pb.f_bool_always(1, True)
+            + pb.f_bytes(3, pkg_id)
+            + pb.f_bytes(5, desc)
+            + pb.f_bytes(6, meta.get("Homepage", ""))
+            + pb.f_bytes(7, desc.splitlines()[0] if desc else "")
         )
 
     @dbus.service.method("org.chromium.VmCicerone", in_signature="ay", out_signature="ay")
@@ -676,17 +755,22 @@ class VmCiceroneService(dbus.service.Object):
         log(f"VmCicerone.InstallLinuxPackage file={fpath}")
 
         def _worker():
-            r = self.mgr.exec_sync(["/bin/bash", "-c", f"DEBIAN_FRONTEND=noninteractive apt-get install -y {shlex.quote(fpath)}"], as_root=True)
-            # InstallLinuxPackageProgressSignal.Status: SUCCEEDED=0, FAILED=1
+            r = self.mgr.exec_sync(
+                ["/bin/bash", "-c", f"DEBIAN_FRONTEND=noninteractive apt-get install -y {shlex.quote(fpath)}"],
+                as_root=True,
+            )
             status = 0 if r.returncode == 0 else 1
             err_msg = "" if status == 0 else (r.stderr or r.stdout or "apt-get install failed")[:500]
 
             def _emit():
                 sig = (
-                    pb.f_bytes(1, vm_name) + pb.f_bytes(2, cname) + pb.f_bytes(3, owner) +
-                    pb.f_varint(4, status) + pb.f_varint(5, 100) +
-                    pb.f_bytes(6, err_msg) +
-                    pb.f_bytes(7, cmd_uuid)
+                    pb.f_bytes(1, vm_name)
+                    + pb.f_bytes(2, cname)
+                    + pb.f_bytes(3, owner)
+                    + pb.f_varint(4, status)
+                    + pb.f_varint(5, 100)
+                    + pb.f_bytes(6, err_msg)
+                    + pb.f_bytes(7, cmd_uuid)
                 )
                 self.InstallLinuxPackageProgress(dbus.ByteArray(sig))
                 self.push_app_list(vm_name, cname, owner)
@@ -696,7 +780,6 @@ class VmCiceroneService(dbus.service.Object):
             GLib.idle_add(_emit)
 
         threading.Thread(target=_worker, daemon=True).start()
-        # InstallLinuxPackageResponse.Status: STARTED=0, FAILED=1, INSTALL_ALREADY_ACTIVE=2
         return dbus.ByteArray(pb.f_varint(1, 0))
 
     @dbus.service.method("org.chromium.VmCicerone", in_signature="ay", out_signature="ay")
@@ -726,7 +809,11 @@ class SeneschalService(dbus.service.Object):
         loc = pb.get_int(f, 3)
         owner = pb.get_str(f, 4)
         log(f"Seneschal.SharePath loc={loc} owner={owner} path={rel_path}")
-        host_base = f"/home/chronos/u-{owner}/MyFiles" if owner and os.path.isdir(f"/home/chronos/u-{owner}/MyFiles") else "/home/chronos/user/MyFiles"
+        host_base = (
+            f"/home/chronos/u-{owner}/MyFiles"
+            if owner and os.path.isdir(f"/home/chronos/u-{owner}/MyFiles")
+            else "/home/chronos/user/MyFiles"
+        )
         host_path = os.path.join(host_base, rel_path.lstrip("/")) if rel_path else host_base
         guest_sub = "MyFiles/" + rel_path.lstrip("/") if rel_path else "MyFiles"
         try:

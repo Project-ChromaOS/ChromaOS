@@ -1,16 +1,24 @@
+import configparser
+import glob
 import os
+import re
+import shutil
 import socket
 import subprocess
 import time
-import shutil
-import glob
-import configparser
+import urllib.request
 
 ROOT_SRC = "/mnt/stateful_partition/debian13/rootfs"
 ROOT_MNT = "/run/cros-debian13"
 PID_FILE = "/run/cros-container-anchor.pid"
 XWAYLAND_PID_FILE = "/run/cros-container-xwayland.pid"
 DEFAULT_USER = "chronos"
+
+DEFAULT_MIRRORS = [
+    "https://images.linuxcontainers.org/images/debian/trixie/arm64/default/",
+    "https://mirrors.tuna.tsinghua.edu.cn/lxc-images/images/debian/trixie/arm64/default/",
+]
+
 
 class ContainerManager:
     def __init__(self):
@@ -29,6 +37,223 @@ class ContainerManager:
     def _is_mountpoint(self, path):
         return subprocess.run(["mountpoint", "-q", path]).returncode == 0
 
+    def _detect_host_groups(self):
+        """Discover relevant host supplementary GIDs dynamically for portability."""
+        gids = {1000, 601, 600, 27, 18}
+        wanted_names = {
+            "audio",
+            "video",
+            "render",
+            "input",
+            "uinput",
+            "hidraw",
+            "wayland",
+            "cras",
+            "chronos",
+        }
+        if os.path.isfile("/etc/group"):
+            try:
+                with open("/etc/group", "r", encoding="utf-8", errors="replace") as f:
+                    for line in f:
+                        parts = line.strip().split(":")
+                        if len(parts) >= 3 and parts[0] in wanted_names:
+                            if parts[2].isdigit():
+                                gids.add(int(parts[2]))
+            except OSError:
+                pass
+        for pat in ("/dev/dri/*", "/dev/input/event*", "/dev/uinput", "/dev/hidraw*"):
+            for dev in glob.glob(pat):
+                try:
+                    gid = os.stat(dev).st_gid
+                    if gid >= 0:
+                        gids.add(gid)
+                except OSError:
+                    pass
+        ordered = [1000] + sorted(g for g in gids if g != 1000)
+        return ",".join(str(g) for g in ordered)
+
+    def _detect_vulkan_icds(self, root_base):
+        """Auto-detect available Vulkan ICD manifests inside the container."""
+        icds = []
+        for d in (
+            os.path.join(root_base, "usr/local/share/vulkan/icd.d"),
+            os.path.join(root_base, "usr/share/vulkan/icd.d"),
+        ):
+            if not os.path.isdir(d):
+                continue
+            found = sorted(glob.glob(os.path.join(d, "*.json")))
+            arch64 = [
+                p for p in found
+                if not any(x in os.path.basename(p).lower() for x in ("i686", "x86.", "armv7", "armhf"))
+            ]
+            for p in arch64:
+                guest_p = "/" + os.path.relpath(p, root_base).replace(os.sep, "/")
+                if guest_p not in icds:
+                    icds.append(guest_p)
+        return icds
+
+    def _get_mirrors(self):
+        mirrors = []
+        env_m = os.environ.get("CROS_CONTAINER_MIRROR", "").strip()
+        if env_m:
+            mirrors.append(env_m if env_m.endswith("/") else env_m + "/")
+        conf = "/etc/cros-container.conf"
+        if os.path.isfile(conf):
+            try:
+                with open(conf, "r", encoding="utf-8", errors="replace") as f:
+                    for line in f:
+                        line = line.strip()
+                        if line.startswith("MIRROR="):
+                            val = line.split("=", 1)[1].strip().strip("\"'")
+                            if val:
+                                mirrors.append(val if val.endswith("/") else val + "/")
+            except OSError:
+                pass
+        for m in DEFAULT_MIRRORS:
+            if m not in mirrors:
+                mirrors.append(m)
+        return mirrors
+
+    def _download_debian_rootfs(self, dst_tar, progress_cb=None):
+        """Download official Debian 13 (trixie) ARM64 LXC rootfs.tar.xz."""
+        last_err = None
+        for base in self._get_mirrors():
+            try:
+                req = urllib.request.Request(base, headers={"User-Agent": "cros-container/1.0"})
+                with urllib.request.urlopen(req, timeout=15) as r:
+                    html = r.read().decode("utf-8", "replace")
+                dirs = re.findall(r'href="(\d{8}_[^"/]+/)"', html)
+                if not dirs:
+                    continue
+                url = base + dirs[-1] + "rootfs.tar.xz"
+                dl_req = urllib.request.Request(url, headers={"User-Agent": "cros-container/1.0"})
+                part_path = dst_tar + ".part"
+                with urllib.request.urlopen(dl_req, timeout=60) as resp, open(part_path, "wb") as out:
+                    total = int(resp.headers.get("Content-Length") or 0)
+                    done = 0
+                    last_pct = -1
+                    while True:
+                        chunk = resp.read(256 * 1024)
+                        if not chunk:
+                            break
+                        out.write(chunk)
+                        done += len(chunk)
+                        if progress_cb and total > 0:
+                            pct = 10 + int(50 * done / total)
+                            if pct != last_pct:
+                                last_pct = pct
+                                progress_cb(pct, f"Downloading Debian 13 ARM64 ({done // (1024*1024)}/{total // (1024*1024)} MiB)")
+                os.replace(part_path, dst_tar)
+                return dst_tar
+            except Exception as e:
+                last_err = e
+        raise RuntimeError(f"Failed to download Debian 13 ARM64 rootfs from all mirrors: {last_err}")
+
+    def bootstrap_rootfs(self, tarball_path=None, progress_cb=None):
+        """Install Debian 13 ARM64 container rootfs if not already present."""
+        if os.path.exists(os.path.join(ROOT_SRC, "bin/bash")):
+            if progress_cb:
+                progress_cb(100, "Debian 13 rootfs already installed")
+            return
+
+        parent_dir = os.path.dirname(ROOT_SRC)
+        os.makedirs(parent_dir, exist_ok=True)
+
+        local_candidates = []
+        if tarball_path:
+            local_candidates.append(tarball_path)
+        env_tar = os.environ.get("CROS_CONTAINER_ROOTFS", "").strip()
+        if env_tar:
+            local_candidates.append(env_tar)
+        for ext in ("tar.zst", "tar.xz", "tar.gz", "tgz"):
+            local_candidates.append(os.path.join(parent_dir, f"rootfs.{ext}"))
+
+        chosen_tar = next((p for p in local_candidates if p and os.path.isfile(p)), None)
+        cleanup_tar = False
+        if not chosen_tar:
+            if progress_cb:
+                progress_cb(5, "Resolving Debian 13 ARM64 image mirror...")
+            chosen_tar = os.path.join(parent_dir, "rootfs.tar.xz")
+            self._download_debian_rootfs(chosen_tar, progress_cb=progress_cb)
+            cleanup_tar = True
+
+        if progress_cb:
+            progress_cb(65, f"Extracting {os.path.basename(chosen_tar)}...")
+        os.makedirs(ROOT_SRC, exist_ok=True)
+        tar_cmd = ["tar", "--numeric-owner"]
+        if chosen_tar.endswith(".zst") or chosen_tar.endswith(".tzst"):
+            tar_cmd.append("--zstd")
+        elif chosen_tar.endswith(".xz"):
+            tar_cmd.append("-J")
+        elif chosen_tar.endswith(".gz") or chosen_tar.endswith(".tgz"):
+            tar_cmd.append("-z")
+        tar_cmd += ["-xf", chosen_tar, "-C", ROOT_SRC]
+        subprocess.run(tar_cmd, check=True)
+        if cleanup_tar and os.path.isfile(chosen_tar):
+            os.remove(chosen_tar)
+
+        if not os.path.exists(os.path.join(ROOT_SRC, "bin/bash")):
+            raise RuntimeError("Extracted rootfs does not contain /bin/bash")
+
+        if progress_cb:
+            progress_cb(75, "Configuring user, Wayland, and desktop packages...")
+
+        resolv = os.path.join(ROOT_SRC, "etc/resolv.conf")
+        with open(resolv, "w", encoding="utf-8") as f:
+            f.write("nameserver 223.5.5.5\nnameserver 114.114.114.114\nnameserver 1.1.1.1\n")
+
+        profile_d = os.path.join(ROOT_SRC, "etc/profile.d")
+        os.makedirs(profile_d, exist_ok=True)
+        with open(os.path.join(profile_d, "cros-env.sh"), "w", encoding="utf-8") as f:
+            f.write(
+                'export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/runtime-1000}"\n'
+                'export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-0}"\n'
+                'export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=/tmp/runtime-1000/bus}"\n'
+                'export GDK_BACKEND="${GDK_BACKEND:-wayland,x11}"\n'
+                'export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-wayland;xcb}"\n'
+                'export MOZ_ENABLE_WAYLAND="${MOZ_ENABLE_WAYLAND:-1}"\n'
+            )
+
+        temp_mounts = []
+        try:
+            for src, rel, mtype in (
+                ("/dev", "dev", "--rbind"),
+                ("/sys", "sys", "--rbind"),
+                ("proc", "proc", "-t"),
+            ):
+                dst = os.path.join(ROOT_SRC, rel)
+                os.makedirs(dst, exist_ok=True)
+                if mtype == "-t":
+                    subprocess.run(["mount", "-t", "proc", "proc", dst], check=True)
+                else:
+                    subprocess.run(["mount", mtype, src, dst], check=True)
+                temp_mounts.append(dst)
+
+            setup_script = (
+                "export DEBIAN_FRONTEND=noninteractive\n"
+                "groupadd -f -g 601 wayland || true\n"
+                "groupadd -f -g 600 cras || true\n"
+                f"groupadd -f -g 1000 {DEFAULT_USER} || true\n"
+                f"id -u {DEFAULT_USER} >/dev/null 2>&1 || useradd -m -u 1000 -g 1000 -G sudo,wayland,cras,video,audio -s /bin/bash {DEFAULT_USER}\n"
+                "apt-get update && apt-get install -y --no-install-recommends "
+                "sudo locales dbus ca-certificates curl "
+                "mesa-vulkan-drivers libegl-mesa0 libgl1-mesa-dri "
+                "xwayland pulseaudio-utils xdg-utils && "
+                "sed -i 's/^# *en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen || true && "
+                "locale-gen en_US.UTF-8 || true && "
+                f"echo '{DEFAULT_USER} ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/cros-user && "
+                "chmod 0440 /etc/sudoers.d/cros-user && "
+                "rm -rf /var/lib/apt/lists/*"
+            )
+            subprocess.run(["chroot", ROOT_SRC, "/bin/bash", "-c", setup_script], check=True)
+        finally:
+            for dst in reversed(temp_mounts):
+                subprocess.run(["umount", "-l", dst], check=False)
+
+        self.username = self._detect_existing_user()
+        if progress_cb:
+            progress_cb(100, "Debian 13 container ready")
+
     def ensure_mounts(self):
         os.makedirs(ROOT_SRC, exist_ok=True)
         os.makedirs(ROOT_MNT, exist_ok=True)
@@ -36,7 +261,6 @@ class ContainerManager:
             subprocess.run(["mount", "--bind", ROOT_SRC, ROOT_MNT], check=True)
             subprocess.run(["mount", "-o", "remount,exec,dev,suid", ROOT_MNT], check=True)
 
-        # Ensure /dev, /sys, /dev/pts, /dev/shm, /run/cros-runtime, /run/cras, /mnt/chromeos
         dev_dir = os.path.join(ROOT_MNT, "dev")
         if not self._is_mountpoint(dev_dir):
             subprocess.run(["mount", "--rbind", "/dev", dev_dir], check=True)
@@ -54,7 +278,6 @@ class ContainerManager:
         if not self._is_mountpoint(cras_dir) and os.path.isdir("/run/cras"):
             subprocess.run(["mount", "--bind", "/run/cras", cras_dir], check=True)
 
-        # Share MyFiles by default under /mnt/chromeos/MyFiles
         for host_myfiles in ("/home/chronos/user/MyFiles",):
             if os.path.isdir(host_myfiles):
                 dst = os.path.join(ROOT_MNT, "mnt/chromeos/MyFiles")
@@ -62,10 +285,9 @@ class ContainerManager:
                 if not self._is_mountpoint(dst):
                     subprocess.run(["mount", "--bind", host_myfiles, dst], check=False)
 
-        # DNS
         resolv = os.path.join(ROOT_MNT, "etc/resolv.conf")
-        with open(resolv, "w") as f:
-            f.write("nameserver 223.5.5.5\nnameserver 114.114.114.114\n")
+        with open(resolv, "w", encoding="utf-8") as f:
+            f.write("nameserver 223.5.5.5\nnameserver 114.114.114.114\nnameserver 1.1.1.1\n")
 
     def get_anchor_pid(self):
         if os.path.exists(PID_FILE):
@@ -74,7 +296,6 @@ class ContainerManager:
                 if os.path.exists(f"/proc/{pid}/ns/pid"):
                     cmdline = open(f"/proc/{pid}/cmdline", "rb").read()
                     if b"cros_anchor" in cmdline or b"sleep" in cmdline:
-                        # Must NOT be the outer `unshare` process
                         if b"unshare" not in cmdline:
                             return pid
             except Exception:
@@ -100,8 +321,6 @@ class ContainerManager:
         except OSError:
             pass
 
-        # Launch PID+Mount+UTS+IPC namespace anchor with /proc mounted inside namespace
-        # Mount /dev/shm and /tmp cleanly inside namespace
         init_cmd = (
             "mount --make-rprivate /; "
             "umount -l /run/cros-debian13/proc 2>/dev/null || true; "
@@ -134,14 +353,12 @@ class ContainerManager:
             "'"
         )
         p = subprocess.Popen(
-            ["unshare", "--pid", "--mount", "--uts", "--ipc", "--fork",
-             "/bin/bash", "-c", init_cmd],
+            ["unshare", "--pid", "--mount", "--uts", "--ipc", "--fork", "/bin/bash", "-c", init_cmd],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             start_new_session=True,
         )
-        # Wait for the unshare child (`PID 1` inside child pidns)
         anchor_pid = 0
         for _ in range(40):
             time.sleep(0.1)
@@ -174,11 +391,15 @@ class ContainerManager:
                 os.remove(bus_sock)
             except OSError:
                 pass
-        subprocess.run([
-            "nsenter", "-t", str(anchor_pid), "-p", "-m", "-u", "-i", "-r", "-w",
-            "/usr/bin/setpriv", "--reuid=1000", "--regid=1000", "--groups=1000,601,600,27,18",
-            "/usr/bin/dbus-daemon", "--session", "--address=unix:path=/tmp/runtime-1000/bus", "--fork"
-        ], check=False)
+        groups = self._detect_host_groups()
+        subprocess.run(
+            [
+                "nsenter", "-t", str(anchor_pid), "-p", "-m", "-u", "-i", "-r", "-w",
+                "/usr/bin/setpriv", "--reuid=1000", "--regid=1000", f"--groups={groups}",
+                "/usr/bin/dbus-daemon", "--session", "--address=unix:path=/tmp/runtime-1000/bus", "--fork",
+            ],
+            check=False,
+        )
 
     def stop(self):
         pid = self.get_anchor_pid()
@@ -203,9 +424,7 @@ class ContainerManager:
                     if len(parts) >= 4 and parts[2] == "1000":
                         existing = parts[0]
                         break
-        cmd = None
         if existing != username:
-            # Stop Xwayland / user procs before usermod renames UID 1000
             anchor = self.get_anchor_pid()
             if anchor:
                 subprocess.run(
@@ -214,18 +433,20 @@ class ContainerManager:
                 )
         if existing is None:
             cmd = (
+                "groupadd -f -g 601 wayland && groupadd -f -g 600 cras && "
                 f"groupadd -f -g 1000 {username} && "
                 f"useradd -m -u 1000 -g 1000 -G sudo,wayland,cras,video,audio -s /bin/bash {username} && "
                 f"echo '{username} ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/cros-user && "
-                f"chmod 0440 /etc/sudoers.d/cros-user"
+                "chmod 0440 /etc/sudoers.d/cros-user"
             )
         elif existing != username:
             cmd = (
                 f"usermod -l {username} -d /home/{username} -m {existing} || true; "
                 f"groupmod -n {username} {existing} || true; "
+                "groupadd -f -g 601 wayland || true; groupadd -f -g 600 cras || true; "
                 f"usermod -aG sudo,wayland,cras,video,audio {username} || true; "
                 f"echo '{username} ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/cros-user && "
-                f"chmod 0440 /etc/sudoers.d/cros-user"
+                "chmod 0440 /etc/sudoers.d/cros-user"
             )
         else:
             cmd = f"usermod -aG sudo,wayland,cras,video,audio {username} || true"
@@ -251,10 +472,15 @@ class ContainerManager:
             "QT_QPA_PLATFORM": "wayland;xcb",
             "MOZ_ENABLE_WAYLAND": "1",
             "ELECTRON_OZONE_PLATFORM_HINT": "auto",
-            "VK_ICD_FILENAMES": "/usr/local/share/vulkan/icd.d/freedreno_icd.aarch64.json",
-            "LIBGL_DRIVERS_PATH": "/usr/local/lib/dri",
-            "LD_LIBRARY_PATH": "/usr/local/lib:/usr/local/lib/aarch64-linux-gnu",
         }
+        icds = self._detect_vulkan_icds(ROOT_MNT)
+        if icds:
+            env["VK_ICD_FILENAMES"] = ":".join(icds)
+        if os.path.isdir(os.path.join(ROOT_MNT, "usr/local/lib/dri")):
+            env["LIBGL_DRIVERS_PATH"] = "/usr/local/lib/dri"
+        if os.path.isdir(os.path.join(ROOT_MNT, "usr/local/lib")):
+            env["LD_LIBRARY_PATH"] = "/usr/local/lib:/usr/local/lib/aarch64-linux-gnu"
+
         try:
             with socket.create_connection(("127.0.0.1", 7897), 0.15):
                 proxy = "http://127.0.0.1:7897"
@@ -267,17 +493,19 @@ class ContainerManager:
         return env
 
     def exec_xwayland(self, argv, username=None, width=1600, height=1068):
-        """Launch a GUI application inside an isolated rootful Xwayland + Openbox window."""
-        xw_cmd = [
-            "/usr/bin/env",
-            f"XWL_GEOM={width}x{height}",
-            "/usr/local/bin/xwayland-run",
-            *argv,
-        ]
-        return self.exec_detached(xw_cmd, username=username)
+        """Launch a GUI application inside an isolated rootful Xwayland wrapper if available."""
+        xwr = os.path.join(ROOT_MNT, "usr/local/bin/xwayland-run")
+        if os.path.exists(xwr):
+            xw_cmd = [
+                "/usr/bin/env",
+                f"XWL_GEOM={width}x{height}",
+                "/usr/local/bin/xwayland-run",
+                *argv,
+            ]
+            return self.exec_detached(xw_cmd, username=username)
+        return self.exec_detached(argv, username=username)
 
     def exec_gamescope(self, argv, username=None, width=1600, height=1068, refresh=60):
-        """Deprecated: route to rootful Xwayland + Openbox without gamescope."""
         return self.exec_xwayland(argv, username=username, width=width, height=height)
 
     def exec_detached(self, argv, username=None, anchor_pid=None):
@@ -286,9 +514,10 @@ class ContainerManager:
         username = username or self.username
         env = self._user_env(username)
         env_args = [f"{k}={v}" for k, v in env.items()]
+        groups = self._detect_host_groups()
         cmd = [
             "nsenter", "-t", str(anchor_pid), "-p", "-m", "-u", "-i", "-r", "-w",
-            "/usr/bin/setpriv", "--reuid=1000", "--regid=1000", "--groups=1000,601,600,27,18,222,258,403,85",
+            "/usr/bin/setpriv", "--reuid=1000", "--regid=1000", f"--groups={groups}",
             "/usr/bin/env", "-i", *env_args,
             *argv,
         ]
@@ -305,16 +534,17 @@ class ContainerManager:
         if as_root:
             cmd = [
                 "nsenter", "-t", str(anchor_pid), "-p", "-m", "-u", "-i", "-r", "-w",
-                *argv
+                *argv,
             ]
         else:
             env = self._user_env(self.username)
             env_args = [f"{k}={v}" for k, v in env.items()]
+            groups = self._detect_host_groups()
             cmd = [
                 "nsenter", "-t", str(anchor_pid), "-p", "-m", "-u", "-i", "-r", "-w",
-                "/usr/bin/setpriv", "--reuid=1000", "--regid=1000", "--groups=1000,601,600,27,18,222,258,403,85",
+                "/usr/bin/setpriv", "--reuid=1000", "--regid=1000", f"--groups={groups}",
                 "/usr/bin/env", "-i", *env_args,
-                *argv
+                *argv,
             ]
         return subprocess.run(cmd, capture_output=True, text=True)
 

@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+"""
+CLI helper to manually bootstrap or inspect the Debian 13 ARM64 Linux container.
+"""
+
+import argparse
+import os
+import sys
+
+sys.path.insert(0, "/usr/local/lib/cros-container")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lib/cros-container"))
+
+from container_mgr import ContainerManager, ROOT_SRC
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Bootstrap or manage ChromaOS Debian 13 Linux container")
+    ap.add_argument("--tarball", help="Local Debian 13 ARM64 rootfs tarball (.tar.xz / .tar.zst / .tar.gz)")
+    ap.add_argument("--mirror", help="Override LXC image mirror URL")
+    ap.add_argument("--start", action="store_true", help="Start the container anchor after bootstrap")
+    args = ap.parse_args()
+
+    if args.mirror:
+        os.environ["CROS_CONTAINER_MIRROR"] = args.mirror
+
+    mgr = ContainerManager()
+    if os.path.exists(os.path.join(ROOT_SRC, "bin/bash")):
+        print("Container already installed at", ROOT_SRC)
+    else:
+        mgr.bootstrap_rootfs(
+            tarball_path=args.tarball,
+            progress_cb=lambda pct, msg: print(f"[{pct:3d}%] {msg}", flush=True),
+        )
+    if args.start:
+        pid = mgr.start()
+        print("Container anchor running at PID", pid)
+
+
+if __name__ == "__main__":
+    main()

@@ -381,6 +381,8 @@ def main() -> int:
     ap.add_argument("--out", required=True, type=Path, help="Output release directory")
     ap.add_argument("--mode", choices=["loopback", "raw", "both"], default="loopback")
     ap.add_argument("--size-gb", type=int, default=20, help="Target disk size in GiB (default: 20)")
+    ap.add_argument("--linux-rootfs", type=Path, help="Optional Debian 13 ARM64 rootfs tarball/dir to pre-bake into STATE/debian13/rootfs")
+    ap.add_argument("--cros-container", type=Path, help="Optional path to standalone cros-container repo")
     ap.add_argument("--gzip", action="store_true", help="Compress output .img to .img.gz")
     ap.add_argument("--keep-work", action="store_true", help="Keep temporary working directory")
     args = ap.parse_args()
@@ -432,10 +434,20 @@ def main() -> int:
 
             # 3c. Universal bare-metal rootfs overlay & optional Crostini bridge
             copy_tree(CHROMA_ROOT / "common/rootfs", rootfs)
+            cc_repo = args.cros_container.resolve() if args.cros_container else (CHROMA_ROOT.parent / "cros-container")
+            cc_fallback = CHROMA_ROOT / "common/cros-container"
             if cfg.get("features", {}).get("crostini_bridge", True):
-                cc_dir = CHROMA_ROOT / "common/cros-container"
-                for sub in ["etc", "opt", "usr"]:
-                    copy_tree(cc_dir / sub, rootfs / sub)
+                if (cc_repo / "upstart").is_dir():
+                    copy_tree(cc_repo / "upstart", rootfs / "etc/init")
+                    copy_tree(cc_repo / "dbus", rootfs / "etc/dbus-1/system.d")
+                    copy_tree(cc_repo / "dlc", rootfs / "opt/google/dlc")
+                    if (cc_repo / "bin/vsh").is_file():
+                        (rootfs / "usr/bin").mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(cc_repo / "bin/vsh", rootfs / "usr/bin/vsh")
+                        (rootfs / "usr/bin/vsh").chmod(0o4755)
+                else:
+                    for sub in ["etc", "opt", "usr"]:
+                        copy_tree(cc_fallback / sub, rootfs / sub)
                 print("  dlcservice:", patch_dlcservice(rootfs))
 
             # 3d. SoC GPU layer
@@ -473,8 +485,41 @@ def main() -> int:
         state_p = parts["STATE"]
         with LoopMount(raw_img, state_p["offset"], state_p["size"], work_dir / "mnt_state") as statefs:
             if cfg.get("features", {}).get("crostini_bridge", True):
-                cc_dev = CHROMA_ROOT / "common/cros-container/dev_image"
-                copy_tree(cc_dev, statefs / "dev_image")
+                if (cc_repo / "lib/cros-container").is_dir():
+                    copy_tree(cc_repo / "lib/cros-container", statefs / "dev_image/lib/cros-container")
+                    if (cc_repo / "bin/cros-container-bootstrap").is_file():
+                        (statefs / "dev_image/bin").mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(cc_repo / "bin/cros-container-bootstrap", statefs / "dev_image/bin/cros-container-bootstrap")
+                        (statefs / "dev_image/bin/cros-container-bootstrap").chmod(0o755)
+                else:
+                    cc_dev = CHROMA_ROOT / "common/cros-container/dev_image"
+                    copy_tree(cc_dev, statefs / "dev_image")
+
+                if args.linux_rootfs:
+                    lr_src = args.linux_rootfs.resolve()
+                    lr_dst = statefs / "debian13/rootfs"
+                    lr_dst.mkdir(parents=True, exist_ok=True)
+                    if lr_src.is_dir():
+                        copy_tree(lr_src, lr_dst)
+                    else:
+                        extract_archive(lr_src, lr_dst)
+                    import json as _json
+                    (statefs / "debian13/state.json").write_text(
+                        _json.dumps(
+                            {
+                                "dlc_installed": True,
+                                "disk_created": True,
+                                "container_created": True,
+                                "owner_id": "",
+                                "username": "chronos",
+                                "disk_size": 10 * 1024 * 1024 * 1024,
+                            },
+                            indent=2,
+                        )
+                        + "\n",
+                        encoding="utf-8",
+                    )
+                    print("  pre-baked Linux container rootfs into STATE/debian13/rootfs")
             if gpu_profile:
                 soc_state = CHROMA_ROOT / "soc" / gpu_profile / "state"
                 copy_tree(soc_state, statefs)

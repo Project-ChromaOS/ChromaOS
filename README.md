@@ -53,4 +53,4 @@ bash initramfs/build_initrd.sh /tmp/initrd-test.img
 python3 -m unittest discover -s tests -v
 ```
 
-See [`docs/PORTING_GUIDE.md`](docs/PORTING_GUIDE.md) to port a new device.
+See [`docs/PORTING_GUIDE.md`](docs/PORTING_GUIDE.md) or the complete [**Project ChromaOS Porting Handbook**](https://github.com/Project-ChromaOS/docs) to port a new device.

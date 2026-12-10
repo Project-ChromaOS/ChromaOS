@@ -238,7 +238,7 @@ class ContainerManager:
                 "apt-get update && apt-get install -y --no-install-recommends "
                 "sudo locales dbus ca-certificates curl "
                 "mesa-vulkan-drivers libegl-mesa0 libgl1-mesa-dri "
-                "xwayland pulseaudio-utils xdg-utils && "
+                "xwayland openbox pulseaudio-utils xdg-utils && "
                 "sed -i 's/^# *en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen || true && "
                 "locale-gen en_US.UTF-8 || true && "
                 f"echo '{DEFAULT_USER} ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/cros-user && "
@@ -250,9 +250,28 @@ class ContainerManager:
             for dst in reversed(temp_mounts):
                 subprocess.run(["umount", "-l", dst], check=False)
 
+        self._install_guest_helpers(ROOT_SRC)
         self.username = self._detect_existing_user()
         if progress_cb:
             progress_cb(100, "Debian 13 container ready")
+
+    @staticmethod
+    def _install_guest_helpers(root_dir):
+        here = os.path.dirname(os.path.abspath(__file__))
+        candidates = (
+            os.path.join(here, "guest", "xwayland-run"),
+            os.path.join(os.path.dirname(os.path.dirname(here)), "guest", "xwayland-run"),
+            "/usr/local/lib/cros-container/guest/xwayland-run",
+        )
+        src = next((p for p in candidates if os.path.isfile(p)), None)
+        if not src:
+            return
+        dst_dir = os.path.join(root_dir, "usr/local/bin")
+        os.makedirs(dst_dir, exist_ok=True)
+        dst = os.path.join(dst_dir, "xwayland-run")
+        if not os.path.exists(dst):
+            shutil.copy2(src, dst)
+            os.chmod(dst, 0o755)
 
     def ensure_mounts(self):
         os.makedirs(ROOT_SRC, exist_ok=True)
@@ -624,7 +643,8 @@ class ContainerManager:
         for pat in patterns:
             hits = glob.glob(pat)
             if hits:
-                return open(hits[0], "rb").read()
+                with open(hits[0], "rb") as f:
+                    return f.read()
         return b""
 
     def share_host_path(self, host_path, guest_subpath):

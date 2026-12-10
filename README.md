@@ -20,6 +20,10 @@ Rebuilding ChromiumOS/FydeOS from full source for every smartphone and tablet re
 ## Quick Build
 
 ```bash
+# 1. Validate device manifest and assets
+python3 tools/validate-device.py --device ../device-xiaomi-piano --strict-files
+
+# 2. Build bare-metal release from official FydeOS VMware image
 sudo python3 tools/chroma-build.py \
   --vmware /path/to/chromiumos.vmdk \
   --device ../device-xiaomi-piano \
@@ -27,8 +31,26 @@ sudo python3 tools/chroma-build.py \
   --size-gb 20 \
   --gzip \
   --out ./dist/xiaomi-piano
+
+# 3. Verify GPT CRC32, ext4 integrity, ROOT-A patches & BLS ESP layout
+sudo python3 tools/verify-image.py \
+  --release ./dist/xiaomi-piano \
+  --kver 7.4.0-rc2-piano-fydeos
 ```
 
 Use `--mode raw` to build a single self-contained GPT disk image (`chroma-<codename>.img`) ready to `dd` to USB/SD or a dedicated flash block device.
+
+## Reference & Supported Devices
+
+| Device | Codename | SoC | `gpu_profile` | Repository | Status |
+|---|---|---|---|---|---|
+| Xiaomi Pad 8 Pro | `piano` | Snapdragon 8 Elite (`sm8750`) | [`qcom-adreno`](soc/README.md) | [`device-xiaomi-piano`](https://github.com/Project-ChromaOS/device-xiaomi-piano) | Reference hardware |
+
+## Development & Tests
+
+```bash
+bash initramfs/build_initrd.sh /tmp/initrd-test.img
+python3 -m unittest discover -s tests -v
+```
 
 See [`docs/PORTING_GUIDE.md`](docs/PORTING_GUIDE.md) to port a new device.

@@ -487,6 +487,11 @@ def main() -> int:
             if cfg.get("features", {}).get("crostini_bridge", True):
                 if (cc_repo / "lib/cros-container").is_dir():
                     copy_tree(cc_repo / "lib/cros-container", statefs / "dev_image/lib/cros-container")
+                    if (cc_repo / "guest/xwayland-run").is_file():
+                        guest_dir = statefs / "dev_image/lib/cros-container/guest"
+                        guest_dir.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(cc_repo / "guest/xwayland-run", guest_dir / "xwayland-run")
+                        (guest_dir / "xwayland-run").chmod(0o755)
                     if (cc_repo / "bin/cros-container-bootstrap").is_file():
                         (statefs / "dev_image/bin").mkdir(parents=True, exist_ok=True)
                         shutil.copy2(cc_repo / "bin/cros-container-bootstrap", statefs / "dev_image/bin/cros-container-bootstrap")

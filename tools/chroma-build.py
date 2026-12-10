@@ -94,6 +94,19 @@ def extract_archive(archive: Path, dst: Path) -> None:
         raise ValueError(f"Unsupported archive format: {archive}")
 
 
+def stage_firmware_sets(fw_sets: list[str], fw_repo: Path, dst_dir: Path) -> int:
+    """Copy declared shared firmware set directories into dst_dir (/lib/firmware)."""
+    fw_root = fw_repo.resolve()
+    if not fw_root.is_dir():
+        raise RuntimeError(f"Firmware repository not found at {fw_repo}")
+    for rel_set in fw_sets:
+        set_src = (fw_root / rel_set).resolve()
+        if not set_src.is_dir() or fw_root not in set_src.parents:
+            raise RuntimeError(f"Firmware set {rel_set!r} not found under {fw_repo}")
+        copy_tree(set_src, dst_dir)
+    return len(fw_sets)
+
+
 def parse_gpt(raw_path: Path) -> dict[str, dict]:
     with raw_path.open("rb") as f:
         f.seek(512)
@@ -430,16 +443,11 @@ def main() -> int:
             fw_sets = cfg["kernel"].get("firmware_sets") or []
             fw_repo = args.firmware_repo.resolve() if args.firmware_repo else (CHROMA_ROOT.parent / "firmware")
             if fw_sets:
-                if not fw_repo.is_dir():
-                    if not cfg["kernel"].get("firmware"):
-                        raise RuntimeError(f"kernel.firmware_sets specified but firmware repo not found at {fw_repo}")
+                if not fw_repo.is_dir() and cfg["kernel"].get("firmware"):
+                    pass
                 else:
-                    for rel_set in fw_sets:
-                        set_src = (fw_repo / rel_set).resolve()
-                        if not set_src.is_dir() or fw_repo.resolve() not in set_src.parents:
-                            raise RuntimeError(f"Firmware set {rel_set!r} not found under {fw_repo}")
-                        copy_tree(set_src, rootfs / "lib/firmware")
-                    print(f"  staged {len(fw_sets)} firmware set(s) from {fw_repo}")
+                    staged = stage_firmware_sets(fw_sets, fw_repo, rootfs / "lib/firmware")
+                    print(f"  staged {staged} firmware set(s) from {fw_repo}")
 
             fw_spec = cfg["kernel"].get("firmware")
             if fw_spec and (device_dir / fw_spec).exists():

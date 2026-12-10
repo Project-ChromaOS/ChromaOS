@@ -266,6 +266,20 @@ class TestGPTAndValidator(unittest.TestCase):
             errs = validate_device.validate_device_dir(dev, strict_files=False)
             self.assertTrue(any("firmware_sets" in e for e in errs))
 
+    def test_stage_firmware_sets_preserves_symlinks(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            fw_repo = root / "firmware"
+            set_a = fw_repo / "common/regulatory"
+            set_a.mkdir(parents=True)
+            (set_a / "regulatory.db").write_bytes(b"DB")
+            dst = root / "rootfs/lib/firmware"
+            count = chroma_build.stage_firmware_sets(["common/regulatory"], fw_repo, dst)
+            self.assertEqual(count, 1)
+            self.assertEqual((dst / "regulatory.db").read_bytes(), b"DB")
+            with self.assertRaises(RuntimeError):
+                chroma_build.stage_firmware_sets(["missing/set"], fw_repo, dst)
+
 
 if __name__ == "__main__":
     unittest.main()

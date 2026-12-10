@@ -209,6 +209,42 @@ class TestGPTAndValidator(unittest.TestCase):
             self.assertTrue((out / "flash.sh").is_file())
             self.assertTrue((out / "README.md").is_file())
 
+    def test_build_esp_tree_external_bootmgr_vs_raw(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            dev = root / "dev"
+            (dev / "kernel").mkdir(parents=True)
+            (dev / "kernel/Image").write_bytes(b"IMG")
+            (dev / "kernel/board.dtb").write_bytes(b"DTB")
+            initrd = root / "initrd-chroma.img"
+            initrd.write_bytes(b"INITRD")
+            cfg = {
+                "os_label": "FydeOS 23.1",
+                "device": {"vendor": "xiaomi", "codename": "piano", "name": "Xiaomi Pad 8 Pro", "soc": "sm8750"},
+                "boot": {
+                    "bootmgr": "external",
+                    "kernel": "kernel/Image",
+                    "dtb": "kernel/board.dtb",
+                    "esp_subdir": "fydeos",
+                    "image_relpath": "/fydeos/fydeos.img",
+                },
+                "kernel": {"version": "7.4.0"},
+            }
+
+            lb_esp = root / "esp_lb"
+            chroma_build.build_esp_tree(lb_esp, dev, cfg, initrd, mode="loopback")
+            self.assertFalse((lb_esp / "EFI").exists())
+            self.assertFalse((lb_esp / "loader/loader.conf").exists())
+            bls = (lb_esp / "loader/entries/chroma-piano.conf").read_text(encoding="utf-8")
+            self.assertIn("chroma.img=/fydeos/fydeos.img", bls)
+            self.assertNotIn("chroma.partlabel=", bls)
+
+            raw_esp = root / "esp_raw"
+            chroma_build.build_esp_tree(raw_esp, dev, cfg, initrd, mode="raw")
+            self.assertTrue((raw_esp / "EFI/Boot/bootaa64.efi").is_file())
+            raw_bls = (raw_esp / "loader/entries/chroma-piano.conf").read_text(encoding="utf-8")
+            self.assertIn("chroma.rootdev=PARTLABEL=ROOT-A", raw_bls)
+
 
 if __name__ == "__main__":
     unittest.main()

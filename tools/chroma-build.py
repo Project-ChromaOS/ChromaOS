@@ -300,8 +300,8 @@ def build_esp_tree(
     esp_sub = boot.get("esp_subdir", "chroma")
     img_rel = boot.get("image_relpath", "/fydeos/fydeos.img")
 
-    # Copy EFI bootloader (systemd-boot)
-    copy_tree(CHROMA_ROOT / "esp-base/EFI", esp_dir / "EFI")
+    bootmgr = str(boot.get("bootmgr", "systemd-boot")).strip().lower()
+    use_builtin_bootmgr = (mode == "raw") or (bootmgr != "external")
 
     loader_dir = esp_dir / "loader"
     entries_dir = loader_dir / "entries"
@@ -310,10 +310,12 @@ def build_esp_tree(
     payload_dir.mkdir(parents=True, exist_ok=True)
 
     entry_id = f"chroma-{codename}"
-    (loader_dir / "loader.conf").write_text(
-        f"default {entry_id}\ntimeout {boot.get('timeout', 3)}\n",
-        encoding="utf-8",
-    )
+    if use_builtin_bootmgr:
+        copy_tree(CHROMA_ROOT / "esp-base/EFI", esp_dir / "EFI")
+        (loader_dir / "loader.conf").write_text(
+            f"default {entry_id}\ntimeout {boot.get('timeout', 3)}\n",
+            encoding="utf-8",
+        )
 
     kernel_src = device_dir / boot["kernel"]
     dtb_src = device_dir / boot["dtb"]
@@ -534,13 +536,20 @@ def main() -> int:
         print(f"=== [5/6] Staging flashable outputs in {args.out} ===")
         args.out.mkdir(parents=True, exist_ok=True)
 
-        # Firmware folder (UEFI-ChromaOS + dtbo)
+        # Firmware / external UEFI instructions folder
         fw_out = args.out / "firmware"
-        fw_out.mkdir(parents=True, exist_ok=True)
+        if cfg["boot"].get("uefi") or cfg["boot"].get("dtbo") or cfg["boot"].get("uefi_repo"):
+            fw_out.mkdir(parents=True, exist_ok=True)
         if cfg["boot"].get("uefi"):
             shutil.copy2(device_dir / cfg["boot"]["uefi"], fw_out / "uefi.img")
         if cfg["boot"].get("dtbo"):
             shutil.copy2(device_dir / cfg["boot"]["dtbo"], fw_out / Path(cfg["boot"]["dtbo"]).name)
+        if cfg["boot"].get("uefi_repo") and not cfg["boot"].get("uefi"):
+            (fw_out / "UEFI-SOURCE.txt").write_text(
+                f"External UEFI / BootManager repository: https://github.com/{cfg['boot']['uefi_repo']}\n"
+                f"bootmgr mode: {cfg['boot'].get('bootmgr', 'external')}\n",
+                encoding="utf-8",
+            )
 
         if args.mode in ("loopback", "both"):
             lb_esp = args.out / "esp"

@@ -11,7 +11,7 @@ python3 tools/new-device.py \
   --kver <kernel_version>
 ```
 
-Available UEFI SoC configs in [`Project-ChromaOS/UEFI-ChromaOS`](https://github.com/Project-ChromaOS/UEFI-ChromaOS/tree/master/configs): `msm8916_defconfig`, `sdm660_defconfig`, `sdm845_defconfig`, `sc8280xp_defconfig`, `sm8550_defconfig`, `sm8750_defconfig`, `sm8850_defconfig`, `qcs8750_defconfig`.
+ChromaOS supports both **boot-image injected UEFI + Visor** (`boot.bootmgr: external`, as used by [`xiaomi-pad-8-pro-development/android_device_xiaomi_piano-uefi`](https://github.com/xiaomi-pad-8-pro-development/android_device_xiaomi_piano-uefi)) and standalone **`uefi.img` + `systemd-boot`** (`boot.bootmgr: systemd-boot`).
 
 ## Minimal `device-<vendor>-<codename>` Layout
 
@@ -19,9 +19,8 @@ Available UEFI SoC configs in [`Project-ChromaOS/UEFI-ChromaOS`](https://github.
 device-<vendor>-<codename>/
 ├── device.yaml
 ├── README.md
-├── boot/
-│   ├── uefi.img          # Built from Project-ChromaOS/UEFI-ChromaOS
-│   └── dtbo.img          # Optional vendor DTBO
+├── flash.sh
+├── boot/                 # Optional standalone uefi.img / dtbo.img, or README pointing to Mu-Silicium / Visor ZIP repo
 ├── kernel/
 │   ├── Image             # Near-mainline ARM64 kernel
 │   ├── <board>.dtb       # Board Device Tree

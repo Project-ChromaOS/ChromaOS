@@ -78,6 +78,14 @@ def validate_device_dir(device_dir: Path, strict_files: bool = False) -> list[st
     if timeout is not None and (isinstance(timeout, bool) or not isinstance(timeout, int) or timeout < 0):
         errors.append("boot.timeout must be a non-negative integer")
 
+    bootmgr = boot.get("bootmgr")
+    if bootmgr is not None and bootmgr not in ("systemd-boot", "external"):
+        errors.append("boot.bootmgr must be 'systemd-boot' or 'external'")
+
+    uefi_repo = boot.get("uefi_repo")
+    if uefi_repo is not None and (not isinstance(uefi_repo, str) or not uefi_repo.strip()):
+        errors.append("boot.uefi_repo must be a non-empty string when set")
+
     kernel = cfg.get("kernel")
     if not isinstance(kernel, dict):
         errors.append("Missing required 'kernel' mapping")

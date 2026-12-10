@@ -63,7 +63,8 @@ def main() -> int:
 
         # 2. Verify ESP + BLS entry + initrd cpio
         esp = rel / "esp"
-        assert (esp / "EFI/Boot/bootaa64.efi").is_file(), "Missing EFI/Boot/bootaa64.efi"
+        if (esp / "EFI").exists():
+            assert (esp / "EFI/Boot/bootaa64.efi").is_file(), "Missing EFI/Boot/bootaa64.efi"
         entries = list((esp / "loader/entries").glob("*.conf"))
         assert len(entries) >= 1, "No BLS .conf entry found"
         bls_txt = entries[0].read_text(encoding="utf-8")

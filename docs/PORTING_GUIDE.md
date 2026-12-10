@@ -11,7 +11,7 @@ python3 tools/new-device.py \
   --kver <kernel_version>
 ```
 
-ChromaOS supports both **boot-image injected UEFI + Visor** (`boot.bootmgr: external`, as used by [`xiaomi-pad-8-pro-development/android_device_xiaomi_piano-uefi`](https://github.com/xiaomi-pad-8-pro-development/android_device_xiaomi_piano-uefi)) and standalone **`uefi.img` + `systemd-boot`** (`boot.bootmgr: systemd-boot`).
+ChromaOS supports both **boot-image injected UEFI + Visor** (`boot.bootmgr: external`, as used by [`Project-ChromaOS/UEFI-ChromaOS`](https://github.com/Project-ChromaOS/UEFI-ChromaOS) based on [`android_device_xiaomi_piano-uefi`](https://github.com/xiaomi-pad-8-pro-development/android_device_xiaomi_piano-uefi)) and standalone **`uefi.img` + `systemd-boot`** (`boot.bootmgr: systemd-boot`).
 
 ## Minimal `device-<vendor>-<codename>` Layout
 

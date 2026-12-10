@@ -49,7 +49,7 @@ sudo python3 tools/chroma-build.py \
 # 3. Verify GPT CRC32, ext4 integrity, ROOT-A patches & BLS ESP layout
 sudo python3 tools/verify-image.py \
   --release ./dist/xiaomi-piano \
-  --kver 7.4.0-rc2-piano-fydeos
+  --kver 7.4.0-rc6-piano-fydeos
 ```
 
 Use `--mode raw` to build a single self-contained GPT disk image (`chroma-<codename>.img`) ready to `dd` to USB/SD or a dedicated flash block device.

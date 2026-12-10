@@ -18,12 +18,23 @@ def main():
     ap.add_argument("--tarball", help="Local Debian 13 ARM64 rootfs tarball (.tar.xz / .tar.zst / .tar.gz)")
     ap.add_argument("--mirror", help="Override LXC image mirror URL")
     ap.add_argument("--start", action="store_true", help="Start the container anchor after bootstrap")
+    ap.add_argument("--restart", action="store_true", help="Stop and restart a running container anchor")
+    ap.add_argument("--status", action="store_true", help="Print container installation and runtime status")
     args = ap.parse_args()
 
     if args.mirror:
         os.environ["CROS_CONTAINER_MIRROR"] = args.mirror
 
     mgr = ContainerManager()
+    if args.status:
+        installed = os.path.exists(os.path.join(ROOT_SRC, "bin/bash"))
+        pid = mgr.get_anchor_pid()
+        print(f"installed={installed} rootfs={ROOT_SRC} anchor_pid={pid or 'stopped'}")
+        return
+
+    if args.restart:
+        mgr.stop()
+
     if os.path.exists(os.path.join(ROOT_SRC, "bin/bash")):
         print("Container already installed at", ROOT_SRC)
     else:
@@ -31,7 +42,7 @@ def main():
             tarball_path=args.tarball,
             progress_cb=lambda pct, msg: print(f"[{pct:3d}%] {msg}", flush=True),
         )
-    if args.start:
+    if args.start or args.restart:
         pid = mgr.start()
         print("Container anchor running at PID", pid)
 

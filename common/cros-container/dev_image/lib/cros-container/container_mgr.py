@@ -276,6 +276,7 @@ class ContainerManager:
     def ensure_mounts(self):
         os.makedirs(ROOT_SRC, exist_ok=True)
         os.makedirs(ROOT_MNT, exist_ok=True)
+        self._install_guest_helpers(ROOT_SRC)
         if not self._is_mountpoint(ROOT_MNT):
             subprocess.run(["mount", "--bind", ROOT_SRC, ROOT_MNT], check=True)
             subprocess.run(["mount", "-o", "remount,exec,dev,suid", ROOT_MNT], check=True)
@@ -311,9 +312,11 @@ class ContainerManager:
     def get_anchor_pid(self):
         if os.path.exists(PID_FILE):
             try:
-                pid = int(open(PID_FILE).read().strip())
+                with open(PID_FILE, encoding="utf-8") as f:
+                    pid = int(f.read().strip())
                 if os.path.exists(f"/proc/{pid}/ns/pid"):
-                    cmdline = open(f"/proc/{pid}/cmdline", "rb").read()
+                    with open(f"/proc/{pid}/cmdline", "rb") as f:
+                        cmdline = f.read()
                     if b"cros_anchor" in cmdline or b"sleep" in cmdline:
                         if b"unshare" not in cmdline:
                             return pid

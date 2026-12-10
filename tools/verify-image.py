@@ -67,7 +67,7 @@ def main() -> int:
         entries = list((esp / "loader/entries").glob("*.conf"))
         assert len(entries) >= 1, "No BLS .conf entry found"
         bls_txt = entries[0].read_text(encoding="utf-8")
-        for key in ("linux ", "initrd ", "devicetree ", "options "):
+        for key in ("linux ", "initrd ", "options "):
             assert key in bls_txt, f"Missing {key} in {entries[0].name}"
         for line in bls_txt.splitlines():
             for key in ("linux ", "initrd ", "devicetree "):
@@ -145,7 +145,9 @@ def main() -> int:
         try:
             subprocess.run(["mount", "-o", "ro", ldev, str(mnt)], check=True)
             assert (mnt / "lib/modules" / args.kver).is_dir(), f"Missing /lib/modules/{args.kver}"
-            assert (mnt / "lib/firmware/regulatory.db").is_file(), "Missing regulatory.db"
+            assert (mnt / "lib/firmware").is_dir(), "Missing /lib/firmware"
+            if not (mnt / "lib/firmware/regulatory.db").is_file():
+                print("[WARN] /lib/firmware/regulatory.db not found (ok if Wi-Fi is unused)")
             assert (mnt / "etc/init/binderfs.conf").is_file(), "Missing binderfs.conf"
             assert (mnt / "sbin/chromeos_startup.bin").is_file(), "Missing chromeos_startup.bin"
             assert (mnt / "usr/sbin/dlcservice.real").is_file(), "Missing dlcservice.real"

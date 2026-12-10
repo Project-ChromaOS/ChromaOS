@@ -26,7 +26,11 @@ jobs:
             common/patchers.py \
             tools/chroma-build.py \
             tools/verify-image.py \
-            tools/validate-device.py
+            tools/validate-device.py \
+            tools/new-device.py
 
-      - name: Run unit tests
-        run: python3 -m unittest discover -s tests -v
+      - name: Run unit tests & scaffold smoke check
+        run: |
+          python3 -m unittest discover -s tests -v
+          python3 tools/new-device.py --vendor ci --codename sample --soc sm8750 --out /tmp/device-ci-sample
+          python3 tools/validate-device.py --device /tmp/device-ci-sample

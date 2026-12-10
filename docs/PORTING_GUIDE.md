@@ -1,6 +1,17 @@
 # Device Porting Guide
 
-To bring up a new ARM64 Android tablet or phone on **Project ChromaOS**, create a `device-<vendor>-<codename>` repository containing a `device.yaml` and your board-specific assets.
+To bring up a new ARM64 Android tablet or phone on **Project ChromaOS**, scaffold a `device-<vendor>-<codename>` repository with `tools/new-device.py`:
+
+```bash
+python3 tools/new-device.py \
+  --vendor <vendor> \
+  --codename <codename> \
+  --soc <soc> \
+  --gpu-profile generic-drm \
+  --kver <kernel_version>
+```
+
+Available UEFI SoC configs in [`Project-ChromaOS/UEFI-ChromaOS`](https://github.com/Project-ChromaOS/UEFI-ChromaOS/tree/master/configs): `msm8916_defconfig`, `sdm660_defconfig`, `sdm845_defconfig`, `sc8280xp_defconfig`, `sm8550_defconfig`, `sm8750_defconfig`, `sm8850_defconfig`, `qcs8750_defconfig`.
 
 ## Minimal `device-<vendor>-<codename>` Layout
 

@@ -25,6 +25,7 @@ def _load_tool(name: str, rel_path: str):
 chroma_build = _load_tool("chroma_build", "tools/chroma-build.py")
 verify_image = _load_tool("verify_image", "tools/verify-image.py")
 validate_device = _load_tool("validate_device", "tools/validate-device.py")
+new_device = _load_tool("new_device", "tools/new-device.py")
 
 
 class TestPatchers(unittest.TestCase):
@@ -191,6 +192,22 @@ class TestGPTAndValidator(unittest.TestCase):
                 (dev / "device.json").write_text(json.dumps(manifest), encoding="utf-8")
             errs = validate_device.validate_device_dir(dev, strict_files=False)
             self.assertTrue(any("gpu_profile" in e for e in errs))
+
+    def test_new_device_scaffold_passes_validator(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "device-acme-slate"
+            new_device.create_device_skeleton(
+                out_dir=out,
+                vendor="acme",
+                codename="slate",
+                soc="sm8550",
+                name="Acme Slate",
+                gpu_profile="qcom-adreno",
+                kver="7.4.0-acme",
+            )
+            self.assertEqual(validate_device.validate_device_dir(out, strict_files=False), [])
+            self.assertTrue((out / "flash.sh").is_file())
+            self.assertTrue((out / "README.md").is_file())
 
 
 if __name__ == "__main__":

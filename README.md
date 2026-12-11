@@ -68,3 +68,7 @@ python3 -m unittest discover -s tests -v
 ```
 
 See [`docs/PORTING_GUIDE.md`](docs/PORTING_GUIDE.md) or the complete [**Project ChromaOS Porting Handbook**](https://github.com/Project-ChromaOS/docs) to port a new device.
+
+## Community
+
+- **QQ Group (交流群)**: `1092274657`

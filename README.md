@@ -6,7 +6,7 @@
 
 **Universal bare-metal builder & portability layer for running FydeOS (VMware ARM64) and mainline Linux desktops on Android hardware.**
 
-Part of [**Project ChromaOS**](https://github.com/Project-ChromaOS) · [**Porting Handbook**](https://github.com/Project-ChromaOS/docs)
+Part of [**Project ChromaOS**](https://github.com/Project-ChromaOS) · [**Website**](https://code002.xyz) · [**Porting Handbook**](https://github.com/Project-ChromaOS/docs)
 
 ```mermaid
 flowchart LR
@@ -71,4 +71,5 @@ See [`docs/PORTING_GUIDE.md`](docs/PORTING_GUIDE.md) or the complete [**Project 
 
 ## Community
 
+- **Website (官网)**: [https://code002.xyz](https://code002.xyz)
 - **QQ Group (交流群)**: `1092274657`

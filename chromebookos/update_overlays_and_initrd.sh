@@ -4,7 +4,13 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 OUT="${OUT:-/tmp/chromebookos_out}"
 SYS_MOUNT="${SYS_MOUNT:-/tmp/cd_ext/system_a}"
+CC_ANDROID="${CC_ANDROID:-clang}"
 OVL_OUT="$OUT/linux/chromebookos/overlays"
+
+if ! command -v "$CC_ANDROID" >/dev/null 2>&1; then
+    echo "ERROR: Android target compiler '$CC_ANDROID' not found (set CC_ANDROID=...)" >&2
+    exit 1
+fi
 
 echo "[1/3] Compiling keymint-soft and bootcontrol-soft..."
 rm -f "$OVL_OUT/system_ext/upper/bin/hw/keymint-soft"
@@ -18,7 +24,7 @@ aarch64-linux-gnu-gcc -static -O2 -Wall -Wextra \
     -o "$OVL_OUT/system/upper/system/bin/netbpfload_piano"
 chmod 0755 "$OVL_OUT/system/upper/system/bin/netbpfload_piano"
 
-clang --target=aarch64-linux-android35 -ffreestanding -O2 -Wall -Wextra \
+"$CC_ANDROID" --target=aarch64-linux-android35 -ffreestanding -O2 -Wall -Wextra \
     -fno-stack-protector -nostdlib -fuse-ld=lld \
     -Wl,-dynamic-linker,/system/bin/linker64 -Wl,-z,max-page-size=16384 -Wl,--export-dynamic \
     "$SCRIPT_DIR/keymint_soft.c" \
@@ -27,7 +33,7 @@ clang --target=aarch64-linux-android35 -ffreestanding -O2 -Wall -Wextra \
     -o "$OVL_OUT/system_ext/upper/bin/hw/android.hardware.security.keymint-service.trusty_system_vm"
 chmod 0755 "$OVL_OUT/system_ext/upper/bin/hw/android.hardware.security.keymint-service.trusty_system_vm"
 
-clang --target=aarch64-linux-android35 -ffreestanding -O2 -Wall -Wextra \
+"$CC_ANDROID" --target=aarch64-linux-android35 -ffreestanding -O2 -Wall -Wextra \
     -fno-stack-protector -nostdlib -fuse-ld=lld \
     -Wl,-dynamic-linker,/system/bin/linker64 -Wl,-z,max-page-size=16384 -Wl,--export-dynamic \
     "$SCRIPT_DIR/bootcontrol_soft.c" \
@@ -36,7 +42,7 @@ clang --target=aarch64-linux-android35 -ffreestanding -O2 -Wall -Wextra \
     -o "$OVL_OUT/vendor/upper/bin/hw/android.hardware.boot-service.android-desktop"
 chmod 0755 "$OVL_OUT/vendor/upper/bin/hw/android.hardware.boot-service.android-desktop"
 
-clang --target=aarch64-linux-android35 -shared -fPIC -O2 -Wall -Wextra \
+"$CC_ANDROID" --target=aarch64-linux-android35 -shared -fPIC -O2 -Wall -Wextra -Werror \
     -nostdlib -fuse-ld=lld -Wl,-z,max-page-size=16384 \
     "$SCRIPT_DIR/stub_ipc.c" \
     -o "$OVL_OUT/vendor/upper/lib64/libagmipcservice.so"

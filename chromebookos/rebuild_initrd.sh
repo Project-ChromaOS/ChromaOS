@@ -71,11 +71,12 @@ for w in wanted:
 print("total modules:", len(copied))
 PY
 
+mkdir -p "$ESP_OUT"
 (cd "$INITRD_ROOT" && find . -print0 | cpio --null -o -H newc --quiet | zstd -f -12 -T0 -o "$ESP_OUT/initramfs.img")
 
-cat > "$ESP_OUT/chromebookos.conf" <<'EOF'
+cat > "$ESP_OUT/chromebookos.conf" <<EOF
 title ChromebookOS
-version 7.4.0-rc6-chromaos
+version $KVER
 architecture aa64
 linux /chromebookos/Image
 initrd /chromebookos/initramfs.img

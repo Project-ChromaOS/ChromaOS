@@ -294,6 +294,8 @@ class TestChromebookOS(unittest.TestCase):
             "prepare_chromebookos.sh",
             "update_overlays_and_initrd.sh",
             "rebuild_initrd.sh",
+            "deploy_adb.sh",
+            "deploy_adb.ps1",
             "piano_7.4_rc6.config",
         ):
             self.assertTrue((cb / name).is_file(), f"missing chromebookos/{name}")
@@ -309,7 +311,7 @@ class TestChromebookOS(unittest.TestCase):
 
         cb = CHROMA_ROOT / "chromebookos"
         if shutil.which("bash"):
-            for sh_name in ("prepare_chromebookos.sh", "update_overlays_and_initrd.sh", "rebuild_initrd.sh"):
+            for sh_name in ("prepare_chromebookos.sh", "update_overlays_and_initrd.sh", "rebuild_initrd.sh", "deploy_adb.sh"):
                 subprocess.run(["bash", "-n", str(cb / sh_name)], check=True)
 
         cc = shutil.which("aarch64-linux-gnu-gcc")

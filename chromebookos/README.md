@@ -26,6 +26,7 @@ Experimental bare-metal bring-up layer for running **ChromebookOS / Android 17 D
 | [`prepare_chromebookos.sh`](prepare_chromebookos.sh) | Slices `super` and system partitions from an official ChromebookOS recovery `.bin` and stages initial overlays. |
 | [`update_overlays_and_initrd.sh`](update_overlays_and_initrd.sh) | Cross-compiles shims, generates `init.piano.rc`, VINTF/`build.prop` overrides, packs `overlays.tar`, and calls `rebuild_initrd.sh`. |
 | [`rebuild_initrd.sh`](rebuild_initrd.sh) | Builds `preinit`, resolves `modules.dep` closure, and emits `initramfs.img` + `chromebookos.conf`. |
+| [`deploy_adb.sh`](deploy_adb.sh) / [`deploy_adb.ps1`](deploy_adb.ps1) | Pushes `images/`, `overlays.tar`, kernel `Image`/DTB/`initramfs.img`, and BLS entry to device over ADB/TWRP. |
 | [`netbpfload_piano.c`](netbpfload_piano.c) | Lightweight BPF loader shim setting `bpf.progs_loaded=1` for `netd`. |
 | [`keymint_soft.c`](keymint_soft.c) | Software KeyMint AIDL shim wrapping `libkeymint_fake_latest.so`. |
 | [`bootcontrol_soft.c`](bootcontrol_soft.c) | Software `IBootControl` AIDL shim reporting slot `_a` healthy/bootable. |

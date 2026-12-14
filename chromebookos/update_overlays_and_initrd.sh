@@ -2,8 +2,9 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-OUT="${OUT:-/tmp/chromebookos_out}"
+OUT="${1:-${OUT:-/tmp/chromebookos_out}}"
 SYS_MOUNT="${SYS_MOUNT:-/tmp/cd_ext/system_a}"
+INITRD_ROOT="${INITRD_ROOT:-/tmp/chromebookos_initramfs}"
 CC_ANDROID="${CC_ANDROID:-clang}"
 OVL_OUT="$OUT/linux/chromebookos/overlays"
 
@@ -240,5 +241,5 @@ chmod 0644 "$OVL_OUT/vendor/upper/etc/init/init.piano.rc"
 tar -cf "$OUT/overlays.tar" -C "$OUT/linux/chromebookos" overlays
 
 echo "[3/3] Rebuilding initramfs.img + chromebookos.conf..."
-bash "$SCRIPT_DIR/rebuild_initrd.sh"
+ESP_OUT="$OUT/esp" INITRD_ROOT="$INITRD_ROOT" bash "$SCRIPT_DIR/rebuild_initrd.sh"
 ls -lh "$OUT/overlays.tar" "$OUT/esp/initramfs.img"

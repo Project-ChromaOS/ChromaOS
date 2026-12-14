@@ -16,12 +16,26 @@
 #include <time.h>
 #include <unistd.h>
 
-#define KMOD_BASE "/lib/modules/7.4.0-rc6-chromaos"
+#ifndef KMOD_BASE
+#define KMOD_BASE "/lib/modules/7.4.0-rc6-ChromaOS"
+#endif
 #define HOST_ROOT "/mnt_linux"
 #define CHROMEBOOK_DIR HOST_ROOT "/chromebookos"
 #define NEWROOT "/newroot"
 
 static int kmsg_fd = -1;
+
+static void safe_write(int fd, const void *buf, size_t n) {
+    if (write(fd, buf, n) < 0) {
+        /* best-effort logging/sysfs write */
+    }
+}
+
+static void safe_symlink(const char *target, const char *linkpath) {
+    if (symlink(target, linkpath) != 0) {
+        /* best-effort symlink */
+    }
+}
 
 static void klog(const char *fmt, ...) {
     char buf[512];
@@ -36,9 +50,9 @@ static void klog(const char *fmt, ...) {
     if (buf[n - 1] != '\n') buf[n++] = '\n';
 
     if (kmsg_fd >= 0) {
-        (void)write(kmsg_fd, buf, (size_t)n);
+        safe_write(kmsg_fd, buf, (size_t)n);
     }
-    (void)write(STDOUT_FILENO, buf, (size_t)n);
+    safe_write(STDOUT_FILENO, buf, (size_t)n);
 }
 
 static void mkdir_p(const char *path, mode_t mode) {
@@ -94,8 +108,18 @@ static void parse_modules_dep(void) {
             mods = realloc(mods, (size_t)cap * sizeof(*mods));
         }
         memset(&mods[num_mods], 0, sizeof(mods[num_mods]));
-        snprintf(mods[num_mods].path, sizeof(mods[num_mods].path), "%s", line);
-        snprintf(mods[num_mods].deps, sizeof(mods[num_mods].deps), "%s", d);
+        {
+            size_t plen = strlen(line);
+            if (plen >= sizeof(mods[num_mods].path)) plen = sizeof(mods[num_mods].path) - 1;
+            memcpy(mods[num_mods].path, line, plen);
+            mods[num_mods].path[plen] = '\0';
+        }
+        {
+            size_t dlen = strlen(d);
+            if (dlen >= sizeof(mods[num_mods].deps)) dlen = sizeof(mods[num_mods].deps) - 1;
+            memcpy(mods[num_mods].deps, d, dlen);
+            mods[num_mods].deps[dlen] = '\0';
+        }
         num_mods++;
     }
     fclose(f);
@@ -194,7 +218,7 @@ static void create_dev_block_links(void) {
             snprintf(target, sizeof(target), "/dev/%s", de->d_name);
             snprintf(linkpath, sizeof(linkpath), "/dev/block/%s", de->d_name);
             unlink(linkpath);
-            symlink(target, linkpath);
+            safe_symlink(target, linkpath);
         }
     }
     closedir(d);
@@ -238,7 +262,7 @@ static int setup_loop(int idx, const char *img_path, int ro) {
     char blk_link[64];
     snprintf(blk_link, sizeof(blk_link), "/dev/block/loop%d", idx);
     unlink(blk_link);
-    symlink(loop_dev, blk_link);
+    safe_symlink(loop_dev, blk_link);
     return 0;
 }
 
@@ -275,7 +299,7 @@ static void start_kmsg_logger(void) {
     for (;;) {
         ssize_t n = read(rfd, buf, sizeof(buf));
         if (n > 0) {
-            (void)write(log_fd, buf, (size_t)n);
+            safe_write(log_fd, buf, (size_t)n);
         } else if (n < 0 && (errno == EAGAIN || errno == EINTR || errno == EPIPE)) {
             usleep(10000);
         } else {
@@ -294,7 +318,7 @@ static void detect_and_save_udc(void) {
         int fd = open(CHROMEBOOK_DIR "/overlays/vendor/upper/etc/piano_udc",
                       O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
         if (fd >= 0) {
-            (void)write(fd, de->d_name, strlen(de->d_name));
+            safe_write(fd, de->d_name, strlen(de->d_name));
             fsync(fd);
             close(fd);
         }
@@ -494,17 +518,17 @@ int main(int argc, char **argv) {
     if (setup_loop(6, CHROMEBOOK_DIR "/images/persist.img", 0) != 0) die_wait("loop6 persist.img");
     if (setup_loop(7, CHROMEBOOK_DIR "/images/misc.img", 0) != 0) die_wait("loop7 misc.img");
 
-    unlink("/dev/block/by-name/metadata"); symlink("/dev/block/loop4", "/dev/block/by-name/metadata");
-    unlink("/dev/block/by-name/userdata"); symlink("/dev/block/loop5", "/dev/block/by-name/userdata");
-    unlink("/dev/block/by-name/persist");  symlink("/dev/block/loop6", "/dev/block/by-name/persist");
-    unlink("/dev/block/by-name/misc");     symlink("/dev/block/loop7", "/dev/block/by-name/misc");
+    unlink("/dev/block/by-name/metadata"); safe_symlink("/dev/block/loop4", "/dev/block/by-name/metadata");
+    unlink("/dev/block/by-name/userdata"); safe_symlink("/dev/block/loop5", "/dev/block/by-name/userdata");
+    unlink("/dev/block/by-name/persist");  safe_symlink("/dev/block/loop6", "/dev/block/by-name/persist");
+    unlink("/dev/block/by-name/misc");     safe_symlink("/dev/block/loop7", "/dev/block/by-name/misc");
 
     /* Ensure qcom,system dma_heap alias and /dev/device-mapper exist */
     if (access("/dev/dma_heap/system", F_OK) == 0 && access("/dev/dma_heap/qcom,system", F_OK) != 0) {
-        symlink("/dev/dma_heap/system", "/dev/dma_heap/qcom,system");
+        safe_symlink("/dev/dma_heap/system", "/dev/dma_heap/qcom,system");
     }
     if (access("/dev/mapper/control", F_OK) == 0 && access("/dev/device-mapper", F_OK) != 0) {
-        symlink("/dev/mapper/control", "/dev/device-mapper");
+        safe_symlink("/dev/mapper/control", "/dev/device-mapper");
     }
 
     mkdir_p("/dev/socket", 0755);

@@ -2,7 +2,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-OUT="/tmp/chromebookos_out"
+OUT="${OUT:-/tmp/chromebookos_out}"
+SYS_MOUNT="${SYS_MOUNT:-/tmp/cd_ext/system_a}"
 OVL_OUT="$OUT/linux/chromebookos/overlays"
 
 echo "[1/3] Compiling keymint-soft and bootcontrol-soft..."
@@ -21,8 +22,8 @@ clang --target=aarch64-linux-android35 -ffreestanding -O2 -Wall -Wextra \
     -fno-stack-protector -nostdlib -fuse-ld=lld \
     -Wl,-dynamic-linker,/system/bin/linker64 -Wl,-z,max-page-size=16384 -Wl,--export-dynamic \
     "$SCRIPT_DIR/keymint_soft.c" \
-    /tmp/cd_ext/system_a/system/lib64/bootstrap/libc.so \
-    /tmp/cd_ext/system_a/system/lib64/bootstrap/libdl.so \
+    "$SYS_MOUNT/system/lib64/bootstrap/libc.so" \
+    "$SYS_MOUNT/system/lib64/bootstrap/libdl.so" \
     -o "$OVL_OUT/system_ext/upper/bin/hw/android.hardware.security.keymint-service.trusty_system_vm"
 chmod 0755 "$OVL_OUT/system_ext/upper/bin/hw/android.hardware.security.keymint-service.trusty_system_vm"
 
@@ -30,8 +31,8 @@ clang --target=aarch64-linux-android35 -ffreestanding -O2 -Wall -Wextra \
     -fno-stack-protector -nostdlib -fuse-ld=lld \
     -Wl,-dynamic-linker,/system/bin/linker64 -Wl,-z,max-page-size=16384 -Wl,--export-dynamic \
     "$SCRIPT_DIR/bootcontrol_soft.c" \
-    /tmp/cd_ext/system_a/system/lib64/bootstrap/libc.so \
-    /tmp/cd_ext/system_a/system/lib64/bootstrap/libdl.so \
+    "$SYS_MOUNT/system/lib64/bootstrap/libc.so" \
+    "$SYS_MOUNT/system/lib64/bootstrap/libdl.so" \
     -o "$OVL_OUT/vendor/upper/bin/hw/android.hardware.boot-service.android-desktop"
 chmod 0755 "$OVL_OUT/vendor/upper/bin/hw/android.hardware.boot-service.android-desktop"
 

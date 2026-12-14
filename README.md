@@ -54,6 +54,10 @@ sudo python3 tools/verify-image.py \
 
 Use `--mode raw` to build a single self-contained GPT disk image (`chroma-<codename>.img`) ready to `dd` to USB/SD or a dedicated flash block device.
 
+## ChromebookOS (Android 17 Desktop)
+
+Experimental bare-metal bring-up for **ChromebookOS / Android 17 Desktop** (`arsp-26Q3-desktop-release`, `3200x2136` Turnip, touch, Wi-Fi 7, Type-C OTG/PD-PPS, audio) is available under [`chromebookos/`](chromebookos/README.md) and integrated into [`Project-ChromaOS/build`](https://github.com/Project-ChromaOS/build) (`TASK=chromebookos`).
+
 ## Reference & Supported Devices
 
 | Device | Codename | SoC | `gpu_profile` | Repository | Status |

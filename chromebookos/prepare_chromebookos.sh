@@ -2,13 +2,16 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-RECOVERY_BIN="/mnt/h/fydeos-piano/chromebookos/recovery/android-desktop_signed_recovery_image.bin"
-DEVICE_DIR="/mnt/h/fydeos-piano/Project-ChromaOS/device-xiaomi-piano"
-FW_DIR="/mnt/h/fydeos-piano/Project-ChromaOS/firmware"
-VULKAN_TURNIP="/mnt/h/fydeos-piano/Project-ChromaOS/ChromaOS/soc/qcom-adreno/state/unencrypted/android/vendor_up/lib64/hw/vulkan.APPLESILICON.so"
-ADB_PUB="/mnt/c/Users/code016/.android/adbkey.pub"
+CHROMA_ROOT="$(dirname "$SCRIPT_DIR")"
+WS_ROOT="$(dirname "$CHROMA_ROOT")"
 
-OUT="/tmp/chromebookos_out"
+RECOVERY_BIN="${1:-${RECOVERY_BIN:-$WS_ROOT/chromebookos/recovery/android-desktop_signed_recovery_image.bin}}"
+OUT="${2:-${OUT:-/tmp/chromebookos_out}}"
+DEVICE_DIR="${DEVICE_DIR:-$WS_ROOT/device-xiaomi-piano}"
+FW_DIR="${FW_DIR:-$WS_ROOT/firmware}"
+VULKAN_TURNIP="${VULKAN_TURNIP:-$CHROMA_ROOT/soc/qcom-adreno/state/unencrypted/android/vendor_up/lib64/hw/vulkan.APPLESILICON.so}"
+ADB_PUB="${ADB_PUB:-$HOME/.android/adbkey.pub}"
+
 IMG_OUT="$OUT/linux/chromebookos/images"
 OVL_OUT="$OUT/linux/chromebookos/overlays"
 ESP_OUT="$OUT/esp"

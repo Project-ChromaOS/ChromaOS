@@ -2,17 +2,20 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-INITRD_ROOT="/tmp/chromebookos_initramfs"
-ESP_OUT="/tmp/chromebookos_out/esp"
+INITRD_ROOT="${INITRD_ROOT:-/tmp/chromebookos_initramfs}"
+ESP_OUT="${ESP_OUT:-/tmp/chromebookos_out/esp}"
 
-KVER="7.4.0-rc6-chromaos"
+KVER="${KVER:-7.4.0-rc6-ChromaOS}"
+MODS_DIR="${MODS_DIR:-/tmp/piano_mods/$KVER}"
 rm -rf "$INITRD_ROOT/lib/modules"
 mkdir -p "$INITRD_ROOT/lib/modules/$KVER"
 
-aarch64-linux-gnu-gcc -static -O2 "$SCRIPT_DIR/preinit.c" -o "$INITRD_ROOT/init"
+aarch64-linux-gnu-gcc -static -O2 -Wall -Wextra -Werror \
+    -DKMOD_BASE="\"/lib/modules/$KVER\"" \
+    "$SCRIPT_DIR/preinit.c" -o "$INITRD_ROOT/init"
 chmod 0755 "$INITRD_ROOT/init"
 
-python3 - <<'PY' "/tmp/piano_mods/$KVER" "$INITRD_ROOT/lib/modules/$KVER"
+python3 - <<'PY' "$MODS_DIR" "$INITRD_ROOT/lib/modules/$KVER"
 import os, shutil, sys
 src_root, dst_root = sys.argv[1], sys.argv[2]
 shutil.copy2(os.path.join(src_root, "modules.dep"), os.path.join(dst_root, "modules.dep"))

@@ -281,5 +281,46 @@ class TestGPTAndValidator(unittest.TestCase):
                 chroma_build.stage_firmware_sets(["missing/set"], fw_repo, dst)
 
 
+class TestChromebookOS(unittest.TestCase):
+    def test_chromebookos_assets_and_config(self):
+        cb = CHROMA_ROOT / "chromebookos"
+        for name in (
+            "README.md",
+            "preinit.c",
+            "netbpfload_piano.c",
+            "keymint_soft.c",
+            "bootcontrol_soft.c",
+            "stub_ipc.c",
+            "prepare_chromebookos.sh",
+            "update_overlays_and_initrd.sh",
+            "rebuild_initrd.sh",
+            "piano_7.4_rc6.config",
+        ):
+            self.assertTrue((cb / name).is_file(), f"missing chromebookos/{name}")
+
+        cfg_text = (cb / "piano_7.4_rc6.config").read_text(encoding="utf-8")
+        self.assertIn('CONFIG_LOCALVERSION="-ChromaOS"', cfg_text)
+        self.assertIn("CONFIG_RUST=y", cfg_text)
+        self.assertIn("CONFIG_ANDROID_BINDER_IPC_RUST=y", cfg_text)
+
+    def test_chromebookos_syntax_and_cross_compile(self):
+        import shutil
+        import subprocess
+
+        cb = CHROMA_ROOT / "chromebookos"
+        if shutil.which("bash"):
+            for sh_name in ("prepare_chromebookos.sh", "update_overlays_and_initrd.sh", "rebuild_initrd.sh"):
+                subprocess.run(["bash", "-n", str(cb / sh_name)], check=True)
+
+        cc = shutil.which("aarch64-linux-gnu-gcc")
+        if cc:
+            with tempfile.TemporaryDirectory() as td:
+                for c_name in ("preinit.c", "netbpfload_piano.c"):
+                    subprocess.run(
+                        [cc, "-static", "-O2", "-Wall", "-Wextra", "-Werror", str(cb / c_name), "-o", str(Path(td) / c_name)],
+                        check=True,
+                    )
+
+
 if __name__ == "__main__":
     unittest.main()

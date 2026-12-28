@@ -195,7 +195,7 @@ class TestGPTAndValidator(unittest.TestCase):
 
     def test_new_device_scaffold_passes_validator(self):
         with tempfile.TemporaryDirectory() as td:
-            out = Path(td) / "device-acme-slate"
+            out = Path(td) / "device_acme" / "slate"
             new_device.create_device_skeleton(
                 out_dir=out,
                 vendor="acme",

@@ -7,7 +7,13 @@ WS_ROOT="$(dirname "$CHROMA_ROOT")"
 
 RECOVERY_BIN="${1:-${RECOVERY_BIN:-$WS_ROOT/chromebookos/recovery/android-desktop_signed_recovery_image.bin}}"
 OUT="${2:-${OUT:-/tmp/chromebookos_out}}"
-DEVICE_DIR="${DEVICE_DIR:-$WS_ROOT/device-xiaomi-piano}"
+if [[ -z "${DEVICE_DIR:-}" ]]; then
+    if [[ -d "$WS_ROOT/device_xiaomi/piano" ]]; then
+        DEVICE_DIR="$WS_ROOT/device_xiaomi/piano"
+    else
+        DEVICE_DIR="$WS_ROOT/device-xiaomi-piano"
+    fi
+fi
 FW_DIR="${FW_DIR:-$WS_ROOT/firmware}"
 VULKAN_TURNIP="${VULKAN_TURNIP:-$CHROMA_ROOT/soc/qcom-adreno/state/unencrypted/android/vendor_up/lib64/hw/vulkan.APPLESILICON.so}"
 ADB_PUB="${ADB_PUB:-$HOME/.android/adbkey.pub}"

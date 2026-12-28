@@ -392,7 +392,7 @@ def write_sha256sums(out_dir: Path) -> None:
 def main() -> int:
     ap = argparse.ArgumentParser(description="Build a portable Project ChromaOS flashable release.")
     ap.add_argument("--vmware", required=True, type=Path, help="Path to FydeOS VMware .vmdk / .ova / .raw")
-    ap.add_argument("--device", required=True, type=Path, help="Path to device-<vendor>-<codename> directory")
+    ap.add_argument("--device", required=True, type=Path, help="Path to device_<vendor>/<codename> directory")
     ap.add_argument("--out", required=True, type=Path, help="Output release directory")
     ap.add_argument("--mode", choices=["loopback", "raw", "both"], default="loopback")
     ap.add_argument("--size-gb", type=int, default=20, help="Target disk size in GiB (default: 20)")

@@ -124,7 +124,7 @@ def validate_device_dir(device_dir: Path, strict_files: bool = False) -> list[st
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Validate a Project ChromaOS device repository")
-    ap.add_argument("--device", required=True, type=Path, help="Path to device-<vendor>-<codename>")
+    ap.add_argument("--device", required=True, type=Path, help="Path to device_<vendor>/<codename>")
     ap.add_argument(
         "--strict-files",
         action="store_true",

@@ -3,7 +3,7 @@
 To bring up a new ARM64 Android tablet or phone on **Project ChromaOS**, use [`Project-ChromaOS/build`](https://github.com/Project-ChromaOS/build) (`TASK=new-board`) or `tools/new-device.py` directly:
 
 ```bash
-# Recommended (scaffolds both device-<vendor>-<codename> and build/boards/<vendor>-<codename>.yaml):
+# Recommended (scaffolds both device_<vendor>/<codename> and build/boards/<vendor>-<codename>.yaml):
 ../build/compile.sh TASK=new-board --vendor <vendor> --codename <codename> --soc <soc> --gpu-profile generic-drm
 
 # Or standalone inside ChromaOS:
@@ -19,10 +19,10 @@ ChromaOS supports both **boot-image injected UEFI + Visor** (`boot.bootmgr: exte
 
 For wireless/SoC/board microcode, declare shared `kernel.firmware_sets` from [`Project-ChromaOS/firmware`](https://github.com/Project-ChromaOS/firmware) in `device.yaml` instead of duplicating `firmware.tar.zst`.
 
-## Minimal `device-<vendor>-<codename>` Layout
+## Minimal `device_<vendor>/<codename>` Layout
 
 ```text
-device-<vendor>-<codename>/
+device_<vendor>/<codename>/
 ├── device.yaml
 ├── README.md
 ├── flash.sh

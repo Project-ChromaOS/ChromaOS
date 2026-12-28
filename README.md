@@ -28,19 +28,19 @@ Rebuilding ChromiumOS/FydeOS from full source for every smartphone and tablet re
    - Dynamically patches `libbrillo-storage.so` (`loop.max_part=15` minor shift `lsr w1, wN, #4`), wraps `/sbin/chromeos_startup`, configures ARC++ `config.json` for mainline Linux (`binderfs`, `/run/arc/bpf`, `sdcardfs_stub`), and injects device-declared early DRM probes without storing proprietary patched binaries in Git.
 3. **SoC GPU Profiles (`soc/`)**:
    - Reusable Mesa / Freedreno / Turnip / `minigbm` userland overlays shared across all devices using the same GPU family (e.g., `soc/qcom-adreno`).
-4. **Declarative Device Repositories (`device-<vendor>-<codename>`)**:
+4. **Declarative Device Repositories (`device_<vendor>/<codename>`)**:
    - Driven solely by `device.yaml` + kernel `Image`/DTB/modules + firmware + UCM2/Upstart hardware helpers.
 
 ## Quick Build
 
 ```bash
 # 1. Validate device manifest and assets
-python3 tools/validate-device.py --device ../device-xiaomi-piano --strict-files
+python3 tools/validate-device.py --device ../device_xiaomi/piano --strict-files
 
 # 2. Build bare-metal release from official FydeOS VMware image
 sudo python3 tools/chroma-build.py \
   --vmware /path/to/chromiumos.vmdk \
-  --device ../device-xiaomi-piano \
+  --device ../device_xiaomi/piano \
   --mode loopback \
   --size-gb 20 \
   --gzip \
@@ -62,7 +62,7 @@ Experimental bare-metal bring-up for **ChromebookOS / Android 17 Desktop** (`ars
 
 | Device | Codename | SoC | `gpu_profile` | Repository | Status |
 |---|---|---|---|---|---|
-| Xiaomi Pad 8 Pro | `piano` | Snapdragon 8 Elite (`sm8750`) | [`qcom-adreno`](soc/README.md) | [`device-xiaomi-piano`](https://github.com/Project-ChromaOS/device-xiaomi-piano) | Reference hardware |
+| Xiaomi Pad 8 Pro | `piano` | Snapdragon 8 Elite (`sm8750`) | [`qcom-adreno`](soc/README.md) | [`device_xiaomi/piano`](https://github.com/Project-ChromaOS/device_xiaomi/tree/main/piano) | Reference hardware |
 
 ## Development & Tests
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Scaffold a new Project ChromaOS device-<vendor>-<codename> repository.
+Scaffold a new Project ChromaOS device_<vendor>/<codename> board tree.
 """
 
 from __future__ import annotations
@@ -121,15 +121,15 @@ def create_device_skeleton(
 
     (out_dir / ".gitignore").write_text(".DS_Store\n*.tmp\n*.bak\ndist/\n", encoding="utf-8")
     (out_dir / "README.md").write_text(
-        f"# device-{vendor}-{codename}\n\n"
+        f"# device_{vendor} / {codename}\n\n"
         f"Device enablement package for **{display_name} (`{codename}` / `{soc}`)** "
         "under [Project ChromaOS](https://github.com/Project-ChromaOS/ChromaOS).\n\n"
         "## Build\n\n"
         "```bash\n"
-        f"python3 tools/validate-device.py --device ../{out_dir.name} --strict-files\n"
+        f"python3 tools/validate-device.py --device ../device_{vendor}/{codename} --strict-files\n"
         "sudo python3 tools/chroma-build.py \\\n"
         "  --vmware /path/to/chromiumos.vmdk \\\n"
-        f"  --device ../{out_dir.name} \\\n"
+        f"  --device ../device_{vendor}/{codename} \\\n"
         "  --mode loopback --size-gb 20 --gzip \\\n"
         f"  --out ./dist/{vendor}-{codename}\n"
         "```\n",
@@ -159,11 +159,11 @@ def main() -> int:
     ap.add_argument("--gpu-profile", default="generic-drm", help="SoC GPU profile under ChromaOS/soc/")
     ap.add_argument("--kver", default="7.4.0-chroma", help="Expected kernel version under /lib/modules")
     ap.add_argument("--esp-subdir", default="", help="ESP & host image subdirectory name")
-    ap.add_argument("--out", type=Path, help="Output directory (default: ../device-<vendor>-<codename>)")
+    ap.add_argument("--out", type=Path, help="Output directory (default: ../device_<vendor>/<codename>)")
     ap.add_argument("--force", action="store_true", help="Overwrite existing device.yaml")
     args = ap.parse_args()
 
-    out = args.out or (CHROMA_ROOT.parent / f"device-{args.vendor.lower()}-{args.codename.lower()}")
+    out = args.out or (CHROMA_ROOT.parent / f"device_{args.vendor.strip().lower()}" / args.codename.strip().lower())
     try:
         created = create_device_skeleton(
             out_dir=out.resolve(),

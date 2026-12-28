@@ -24,7 +24,9 @@ from pathlib import Path
 CHROMA_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(CHROMA_ROOT))
 
+from common.device_hooks import device_hooks, load_manifest as load_yaml
 from common.patchers import (
+    configure_tlsdated_clock,
     patch_android_config,
     patch_chrome_flags,
     patch_chromeos_startup,
@@ -33,20 +35,6 @@ from common.patchers import (
     patch_libbrillo_storage,
     patch_udev_and_ui_pre_start,
 )
-
-
-def load_yaml(path: Path) -> dict:
-    try:
-        import yaml  # type: ignore
-
-        return yaml.safe_load(path.read_text(encoding="utf-8"))
-    except ImportError:
-        import json
-
-        json_alt = path.with_suffix(".json")
-        if json_alt.is_file():
-            return json.loads(json_alt.read_text(encoding="utf-8"))
-        raise RuntimeError("PyYAML is required to parse device.yaml (pip install pyyaml)")
 
 
 def run(cmd: list[str], check: bool = True) -> subprocess.CompletedProcess:
@@ -77,6 +65,37 @@ def copy_tree(src: Path, dst: Path) -> None:
                 os.symlink(os.readlink(s_file), t_file)
             else:
                 shutil.copy2(s_file, t_file)
+
+
+def install_mapped_linux(rootfs: Path, repo: Path, seed: Path) -> None:
+    digest = seed.with_name(seed.name + ".sha256").read_text().split()[0]
+    with seed.open("rb") as source:
+        if hashlib.file_digest(source, "sha256").hexdigest() != digest:
+            raise ValueError("Linux seed checksum mismatch")
+    lib = rootfs / "usr/lib/cros-container"
+    lib.mkdir(parents=True, exist_ok=True)
+    for filename in ("cros_containerd.py", "container_mgr.py", "desktop.py", "mapped.py", "files.py", "launch.sh", "pb.py"):
+        shutil.copyfile(repo / "lib/cros-container" / filename, lib / filename)
+    (lib / "guest").mkdir(exist_ok=True)
+    for filename in ("xwayland-run", "session.py"):
+        shutil.copyfile(repo / "guest" / filename, lib / "guest" / filename)
+    sftp = lib / "guest/sftp-server"
+    with sftp.open("wb") as target:
+        subprocess.run(["tar", "--zstd", "-xOf", seed, "./usr/lib/openssh/sftp-server"], stdout=target, check=True)
+    sftp.chmod(0o755)
+    shutil.copyfile(seed, lib / "debian13-arm64.tar.zst")
+    (lib / "mapped.conf").write_text(digest + "\n")
+    for filename, dest in (("cros-container-bootstrap", "cros-container-bootstrap"), ("vsh.py", "vsh")):
+        binary = rootfs / "usr/bin" / dest
+        binary.unlink(missing_ok=True)
+        shutil.copyfile(repo / "bin" / filename, binary)
+        binary.chmod(0o755)
+    jobs = rootfs / "etc/init"
+    shutil.copyfile(repo / "mapped/cros-container.conf", jobs / "cros-container.conf")
+    for name in ("vm_concierge", "vm_concierge_nodefer", "vm_cicerone", "seneschal"):
+        if (jobs / (name + ".conf")).is_file():
+            (jobs / (name + ".override")).write_text("manual\n")
+    print("  Debian 13 native bridge, verified offline seed:", digest)
 
 
 def extract_archive(archive: Path, dst: Path) -> None:
@@ -158,6 +177,13 @@ def resize_gpt_and_state(raw_path: Path, size_gb: int) -> dict[str, dict]:
             raise RuntimeError(f"Partition {name} overlaps target disk size {size_gb} GiB")
 
     with raw_path.open("r+b") as f:
+        # The FydeOS guest image has a single protective MBR entry. Its
+        # sector count must follow the resized GPT. Leave hybrid MBRs alone.
+        mbr = f.read(512)
+        if (mbr[510:512] == b"\x55\xaa" and mbr[450] == 0xee and
+                not any(mbr[466:510:16]) and struct.unpack_from("<I", mbr, 454)[0] == 1):
+            f.seek(458)
+            f.write(struct.pack("<I", min(total_sectors - 1, 0xffffffff)))
         f.seek(512)
         hdr = bytearray(f.read(512))
         hdr_sz = struct.unpack("<I", hdr[12:16])[0]
@@ -336,9 +362,12 @@ def build_esp_tree(
     shutil.copy2(dtb_src, payload_dir / dtb_src.name)
     shutil.copy2(initrd_path, payload_dir / initrd_path.name)
 
+    # audit=0 permanently disables the audit socket. Omitting the option
+    # lets auditd enable it after boot without queueing early boot events.
+    audit = boot.get("audit", False)
     base_opts = [
         "acpi=off",
-        "audit=0",
+        *([] if audit == "userspace" else ["audit=1" if audit else "audit=0"]),
         "loop.max_part=15",
         "console=tty0",
         "loglevel=4",
@@ -391,7 +420,7 @@ def write_sha256sums(out_dir: Path) -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Build a portable Project ChromaOS flashable release.")
-    ap.add_argument("--vmware", required=True, type=Path, help="Path to FydeOS VMware .vmdk / .ova / .raw")
+    ap.add_argument("--vmware", "--fydeos", required=True, type=Path, help="FydeOS ARM64 base (.vmdk, .ova, .raw or .img)")
     ap.add_argument("--device", required=True, type=Path, help="Path to device-<vendor>-<codename> directory")
     ap.add_argument("--out", required=True, type=Path, help="Output release directory")
     ap.add_argument("--mode", choices=["loopback", "raw", "both"], default="loopback")
@@ -401,10 +430,16 @@ def main() -> int:
     ap.add_argument("--firmware-repo", type=Path, help="Optional path to shared Project-ChromaOS/firmware repo")
     ap.add_argument("--gzip", action="store_true", help="Compress output .img to .img.gz")
     ap.add_argument("--keep-work", action="store_true", help="Keep temporary working directory")
+    ap.add_argument("--allow-device-hooks", action="store_true",
+                    help="Run reviewed build scripts declared in device.yaml")
     args = ap.parse_args()
 
     device_dir = args.device.resolve()
     cfg = load_yaml(device_dir / "device.yaml")
+    hooks = device_hooks(device_dir, cfg, allow=args.allow_device_hooks)
+    linux_seed = cfg.get("features", {}).get("linux_seed")
+    if linux_seed and (args.linux_rootfs or not cfg["features"].get("crostini_bridge")):
+        ap.error("linux_seed requires crostini_bridge without --linux-rootfs")
     codename = cfg["device"]["codename"]
     kver = cfg["kernel"]["version"]
 
@@ -412,9 +447,12 @@ def main() -> int:
     try:
         print(f"=== [1/6] Building universal initramfs ===")
         initrd_path = work_dir / "initrd-chroma.img"
-        run(["bash", str(CHROMA_ROOT / "initramfs/build_initrd.sh"), str(initrd_path)])
+        initrd_cmd = ["bash", str(CHROMA_ROOT / "initramfs/build_initrd.sh"), str(initrd_path)]
+        if "initramfs" in hooks:
+            initrd_cmd.append(str(hooks["initramfs"]))
+        run(initrd_cmd)
 
-        print(f"=== [2/6] Converting & resizing VMware base ({args.size_gb} GiB) ===")
+        print(f"=== [2/6] Converting & resizing FydeOS base ({args.size_gb} GiB) ===")
         raw_img = work_dir / "chroma.raw"
         convert_input_to_raw(args.vmware.resolve(), raw_img, work_dir)
         parts = resize_gpt_and_state(raw_img, args.size_gb)
@@ -462,11 +500,15 @@ def main() -> int:
             cc_repo = args.cros_container.resolve() if args.cros_container else (CHROMA_ROOT.parent / "cros-container")
             cc_fallback = CHROMA_ROOT / "common/cros-container"
             if cfg.get("features", {}).get("crostini_bridge", True):
+                if linux_seed and not (cc_repo / "mapped/cros-container.conf").is_file():
+                    raise ValueError("Missing native cros-container implementation")
                 if (cc_repo / "upstart").is_dir():
                     copy_tree(cc_repo / "upstart", rootfs / "etc/init")
                     copy_tree(cc_repo / "dbus", rootfs / "etc/dbus-1/system.d")
                     copy_tree(cc_repo / "dlc", rootfs / "opt/google/dlc")
-                    if (cc_repo / "bin/vsh").is_file():
+                    if linux_seed:
+                        install_mapped_linux(rootfs, cc_repo, (device_dir / linux_seed).resolve())
+                    elif (cc_repo / "bin/vsh").is_file():
                         (rootfs / "usr/bin").mkdir(parents=True, exist_ok=True)
                         shutil.copy2(cc_repo / "bin/vsh", rootfs / "usr/bin/vsh")
                         (rootfs / "usr/bin/vsh").chmod(0o4755)
@@ -487,10 +529,14 @@ def main() -> int:
 
             # 3f. Surgical universal patchers
             print("  libbrillo-storage:", patch_libbrillo_storage(rootfs))
+            if cfg.get("features", {}).get("sync_hwclock") is False:
+                print("  tlsdated:", configure_tlsdated_clock(rootfs))
             for note in patch_chromeos_startup(rootfs, loopback_mode=(args.mode != "raw")):
                 print(" ", note)
             dri_nodes = [tuple(x) for x in cfg.get("android", {}).get("dri_devices", [[226, 0, "/dev/dri/card0"], [226, 1, "/dev/dri/card1"]])]
             print("  android:", patch_android_config(rootfs, dri_nodes))
+            if "rootfs" in hooks:
+                run([sys.executable, "-IB", str(hooks["rootfs"]), str(rootfs), str(CHROMA_ROOT)])
             for note in patch_udev_and_ui_pre_start(
                 rootfs,
                 cfg.get("boot", {}).get("early_modules", []),
@@ -509,7 +555,7 @@ def main() -> int:
         print(f"=== [4/6] Patching STATE partition ===")
         state_p = parts["STATE"]
         with LoopMount(raw_img, state_p["offset"], state_p["size"], work_dir / "mnt_state") as statefs:
-            if cfg.get("features", {}).get("crostini_bridge", True):
+            if cfg.get("features", {}).get("crostini_bridge", True) and not linux_seed:
                 if (cc_repo / "lib/cros-container").is_dir():
                     copy_tree(cc_repo / "lib/cros-container", statefs / "dev_image/lib/cros-container")
                     if (cc_repo / "guest/xwayland-run").is_file():
@@ -550,7 +596,7 @@ def main() -> int:
                         encoding="utf-8",
                     )
                     print("  pre-baked Linux container rootfs into STATE/debian13/rootfs")
-            if gpu_profile:
+            if gpu_profile and cfg.get("overlays", {}).get("soc_state", True):
                 soc_state = CHROMA_ROOT / "soc" / gpu_profile / "state"
                 copy_tree(soc_state, statefs)
             dev_state = device_dir / cfg.get("overlays", {}).get("state", "state-overlay")
@@ -591,7 +637,7 @@ def main() -> int:
                     with raw_img.open("rb") as fin, gzip.open(gz_target, "wb", compresslevel=6) as fout:
                         shutil.copyfileobj(fin, fout, length=4 * 1024 * 1024)
             else:
-                shutil.copyfile(raw_img, img_target)
+                run(["cp", "--sparse=always", str(raw_img), str(img_target)])
 
         if args.mode in ("raw", "both"):
             raw_out_img = work_dir / f"chroma-{codename}-raw.img"

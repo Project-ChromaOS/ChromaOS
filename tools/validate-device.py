@@ -6,7 +6,6 @@ Validate a Project ChromaOS device repository (device.yaml schema & references).
 from __future__ import annotations
 
 import argparse
-import json
 import re
 import sys
 from pathlib import Path
@@ -14,20 +13,8 @@ from pathlib import Path
 CHROMA_ROOT = Path(__file__).resolve().parent.parent
 
 
-def load_yaml_or_json(path: Path) -> dict:
-    try:
-        import yaml  # type: ignore
-
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except ImportError:
-        json_alt = path.with_suffix(".json")
-        if json_alt.is_file():
-            data = json.loads(json_alt.read_text(encoding="utf-8"))
-        else:
-            raise RuntimeError("PyYAML is required to parse device.yaml (pip install pyyaml)")
-    if not isinstance(data, dict):
-        raise ValueError("device.yaml root must be a YAML mapping")
-    return data
+sys.path.insert(0, str(CHROMA_ROOT))
+from common.device_hooks import device_hooks, load_manifest  # noqa: E402
 
 
 def validate_device_dir(device_dir: Path, strict_files: bool = False) -> list[str]:
@@ -38,10 +25,18 @@ def validate_device_dir(device_dir: Path, strict_files: bool = False) -> list[st
         return [f"Missing device.yaml in {device_dir}"]
 
     try:
-        cfg = load_yaml_or_json(manifest)
+        cfg = load_manifest(manifest)
     except Exception as exc:
         return [f"Failed to parse {manifest}: {exc}"]
 
+    try:
+        # Resolve scripts for diagnostics only. Validation never runs them.
+        device_hooks(device_dir, cfg, allow=True)
+    except (ValueError, OSError, RuntimeError) as exc:
+        errors.append(str(exc))
+    overlays = cfg.get("overlays", {})
+    if not isinstance(overlays, dict) or not isinstance(overlays.get("soc_state", True), bool):
+        errors.append("overlays.soc_state must be boolean")
     device = cfg.get("device")
     if not isinstance(device, dict):
         errors.append("Missing required 'device' mapping")

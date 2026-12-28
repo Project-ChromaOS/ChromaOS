@@ -5,6 +5,7 @@ import tempfile
 import unittest
 import zlib
 from pathlib import Path
+from unittest.mock import patch
 
 CHROMA_ROOT = Path(__file__).resolve().parent.parent
 
@@ -29,6 +30,46 @@ new_device = _load_tool("new_device", "tools/new-device.py")
 
 
 class TestPatchers(unittest.TestCase):
+    def test_readonly_rtc_keeps_network_and_disk_sync(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            config = root / "etc/tlsdate/tlsdated.conf"
+            config.parent.mkdir(parents=True)
+            original = "should-save-disk yes\nshould-sync-hwclock  yes\nsource\n host example.org\nend\n"
+            config.write_text(original)
+            for _ in range(2):
+                patchers.configure_tlsdated_clock(root)
+                self.assertEqual(config.read_text(), original.replace("hwclock  yes", "hwclock  no"))
+            config.write_text(original + "should-sync-hwclock no\n")
+            with self.assertRaises(ValueError):
+                patchers.configure_tlsdated_clock(root)
+
+    def test_loop_minor_callsite_register_widths(self):
+        # Pi 5 and VMware both pass an int. The compiler may use a 32-bit MOV
+        # or a 64-bit MOV for that argument. Keep unrelated constructors intact.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            so = root / "usr/lib64/libbrillo-storage.so"
+            so.parent.mkdir(parents=True)
+            so.write_bytes(struct.pack("<5I", 0x2A1503E1, 0, 0xAA1703E1, 0, 0x2A1603E1))
+            dis = """0000000000000000 <_ZN6brillo17LoopDeviceManager21SearchLoopDevicePathsEi@@Base>:
+   0: 2a1503e1 mov w1, w21
+   4: 97fffad0 bl bfc0 <_ZN6brillo10LoopDeviceC1Ei>
+   8: aa1703e1 mov x1, x23
+   c: 97fffa05 bl bfc0 <_ZN6brillo10LoopDeviceC1Ei>
+0000000000000010 <another_function>:
+  10: 2a1603e1 mov w1, w22
+  14: 97fffad0 bl bfc0 <_ZN6brillo10LoopDeviceC1Ei>
+"""
+            with patch.object(patchers.subprocess, "run") as run, \
+                    patch.object(patchers, "_vaddr_to_offset", side_effect=lambda _, addr: addr):
+                run.return_value.stdout = dis
+                patchers.patch_libbrillo_storage(root)
+                self.assertEqual(struct.unpack("<5I", so.read_bytes()),
+                                 (0x53047EA1, 0, 0x53047EE1, 0, 0x2A1603E1))
+                run.return_value.stdout = dis.replace("2a1503e1", "53047ea1").replace("aa1703e1", "53047ee1")
+                self.assertIn("already patched (2", patchers.patch_libbrillo_storage(root))
+
     def test_patch_chromeos_startup_and_clobber(self):
         with tempfile.TemporaryDirectory() as td:
             rootfs = Path(td)
@@ -149,6 +190,10 @@ class TestGPTAndValidator(unittest.TestCase):
 
         with path.open("wb") as f:
             f.truncate(total_sectors * sector_sz)
+            f.seek(450)
+            f.write(struct.pack("<B3xII", 0xee, 1, total_sectors - 1))
+            f.seek(510)
+            f.write(b"\x55\xaa")
             f.seek(sector_sz)
             f.write(hdr)
             f.seek(2 * sector_sz)
@@ -162,7 +207,15 @@ class TestGPTAndValidator(unittest.TestCase):
             self.assertIn("STATE", parts)
             expected_last = (1 * (1024**3) // 512) - 34
             self.assertEqual(parts["STATE"]["last_lba"], expected_last)
+            with img.open("rb") as f:
+                f.seek(458)
+                self.assertEqual(struct.unpack("<I", f.read(4))[0], expected_last + 33)
             verify_image.check_gpt_crc(img)
+            with img.open("r+b") as f:
+                f.seek(-33 * 512, 2)
+                f.write(b"bad")
+            with self.assertRaisesRegex(AssertionError, "Backup GPT partition array mismatch"):
+                verify_image.check_gpt_crc(img)
 
     def test_validate_device_accepts_generic_and_rejects_bad_profile(self):
         with tempfile.TemporaryDirectory() as td:
@@ -238,12 +291,15 @@ class TestGPTAndValidator(unittest.TestCase):
             bls = (lb_esp / "loader/entries/chroma-piano.conf").read_text(encoding="utf-8")
             self.assertIn("chroma.img=/fydeos/fydeos.img", bls)
             self.assertNotIn("chroma.partlabel=", bls)
+            self.assertIn("audit=0", bls)
+            cfg["boot"]["audit"] = "userspace"
 
             raw_esp = root / "esp_raw"
             chroma_build.build_esp_tree(raw_esp, dev, cfg, initrd, mode="raw")
             self.assertTrue((raw_esp / "EFI/Boot/bootaa64.efi").is_file())
             raw_bls = (raw_esp / "loader/entries/chroma-piano.conf").read_text(encoding="utf-8")
             self.assertIn("chroma.rootdev=PARTLABEL=ROOT-A", raw_bls)
+            self.assertNotIn("audit=", raw_bls)
 
     def test_validate_firmware_sets(self):
         with tempfile.TemporaryDirectory() as td:

@@ -54,3 +54,34 @@ device_<vendor>/<codename>/
 1. **UFS / Storage / Display Clock Drivers**: Build UFS, `dispcc`, panel/backlight, and `gpio_shared_proxy` built-in (`=y`) if `initramfs` must mount `userdata`/`win_data` before modules load, or declare early DRM/PHY modules under `boot.early_modules`.
 2. **Android 13 Container (`ARC++`)**: Mainline >= 6.x kernels need `CONFIG_ANDROID_BINDERFS=y` and `CONFIG_DRM_VKMS=m` (for Android `minigbm` when hardware KMS is primary); `common/patchers.py` automatically transforms `android/config.json`.
 3. **Verify Before Flashing**: Run `sudo python3 tools/verify-image.py --release ./dist/<device> --kver <kernel_version>`.
+
+## Optional device hooks
+
+Generic images require no device scripts. For ports that need custom setup, a
+device.yaml mapping named `hooks` may contain these relative paths.
+
+| Key | Program and arguments | When it runs |
+| --- | --- | --- |
+| initramfs | Bash script with the staging root | Before packaging /init |
+| rootfs | Python script with ROOT-A and the ChromaOS directory | After the device overlay and generic ARC configuration |
+| verify | Python script with read-only ROOT-A, ESP, BLS entry and kernel release | During image verification |
+
+The initramfs script must install a static executable at `/device-init`.
+PID 1 calls it with `early` after mounting /dev, /proc and /sys, then
+`host-mounted` after a successful loopback host mount. A nonzero result
+triggers the fatal path. The `fatal` call runs only before switching root.
+Stage `/private-host` to keep the loopback host mount out of the OS.
+For boards with hooks, developer boot flags are off unless `boot.debug` is
+explicitly true. Existing manifests without hooks retain the old boot options.
+
+Set `features.linux_seed` to a Debian archive path relative to the device
+directory to enable the mapped backend. Supply a matching `.sha256` file
+and the companion cros-container checkout. This requires `crostini_bridge`
+and cannot be combined with `--linux-rootfs`. Without a seed, the existing
+STATE installation and daemon remain in use.
+
+Review the entire device tree before enabling `--allow-device-hooks` on
+chroma-build.py or verify-image.py. Both tools accept `--device DIR`.
+These scripts run with the caller's privileges. Use an isolated build VM.
+validate-device.py checks paths without running any hook. Omitting the
+device during verification runs only the generic checks.

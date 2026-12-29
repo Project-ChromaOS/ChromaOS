@@ -24,6 +24,7 @@ from pathlib import Path
 CHROMA_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(CHROMA_ROOT))
 
+from common.device_hooks import device_hooks, load_manifest as load_yaml
 from common.patchers import (
     patch_android_config,
     patch_chrome_flags,
@@ -33,20 +34,6 @@ from common.patchers import (
     patch_libbrillo_storage,
     patch_udev_and_ui_pre_start,
 )
-
-
-def load_yaml(path: Path) -> dict:
-    try:
-        import yaml  # type: ignore
-
-        return yaml.safe_load(path.read_text(encoding="utf-8"))
-    except ImportError:
-        import json
-
-        json_alt = path.with_suffix(".json")
-        if json_alt.is_file():
-            return json.loads(json_alt.read_text(encoding="utf-8"))
-        raise RuntimeError("PyYAML is required to parse device.yaml (pip install pyyaml)")
 
 
 def run(cmd: list[str], check: bool = True) -> subprocess.CompletedProcess:
@@ -77,6 +64,38 @@ def copy_tree(src: Path, dst: Path) -> None:
                 os.symlink(os.readlink(s_file), t_file)
             else:
                 shutil.copy2(s_file, t_file)
+
+
+def install_mapped_linux(rootfs: Path, repo: Path, seed: Path) -> None:
+    digest = seed.with_name(seed.name + ".sha256").read_text().split()[0]
+    with seed.open("rb") as source:
+        if hashlib.file_digest(source, "sha256").hexdigest() != digest:
+            raise ValueError("Linux seed checksum mismatch")
+    lib = rootfs / "usr/lib/cros-container"
+    lib.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(repo / "mapped/cros_containerd.py", lib / "cros_containerd.py")
+    for filename in ("container_mgr.py", "desktop.py", "mapped.py", "files.py", "launch.sh", "pb.py"):
+        shutil.copyfile(repo / "lib/cros-container" / filename, lib / filename)
+    (lib / "guest").mkdir(exist_ok=True)
+    shutil.copyfile(repo / "mapped/xwayland-run", lib / "guest/xwayland-run")
+    shutil.copyfile(repo / "guest/session.py", lib / "guest/session.py")
+    sftp = lib / "guest/sftp-server"
+    with sftp.open("wb") as target:
+        subprocess.run(["tar", "--zstd", "-xOf", seed, "./usr/lib/openssh/sftp-server"], stdout=target, check=True)
+    sftp.chmod(0o755)
+    shutil.copyfile(seed, lib / "debian13-arm64.tar.zst")
+    (lib / "mapped.conf").write_text(digest + "\n")
+    for filename, dest in (("cros-container-bootstrap", "cros-container-bootstrap"), ("vsh.py", "vsh")):
+        binary = rootfs / "usr/bin" / dest
+        binary.unlink(missing_ok=True)
+        shutil.copyfile(repo / "bin" / filename, binary)
+        binary.chmod(0o755)
+    jobs = rootfs / "etc/init"
+    shutil.copyfile(repo / "mapped/cros-container.conf", jobs / "cros-container.conf")
+    for name in ("vm_concierge", "vm_concierge_nodefer", "vm_cicerone", "seneschal"):
+        if (jobs / (name + ".conf")).is_file():
+            (jobs / (name + ".override")).write_text("manual\n")
+    print("  Debian 13 native bridge, verified offline seed:", digest)
 
 
 def extract_archive(archive: Path, dst: Path) -> None:
@@ -346,11 +365,12 @@ def build_esp_tree(
         "rootwait",
         "ro",
         "noresume",
-        "chromiumos.allow_overlayfs",
-        "cros_efi",
-        "cros_debug",
-        "enforcing=0",
     ]
+    # Preserve the legacy command line on existing boards.
+    if boot.get("debug", "hooks" not in cfg) is True:
+        base_opts.extend(["chromiumos.allow_overlayfs", "cros_efi", "cros_debug", "enforcing=0"])
+    else:
+        base_opts.append("cros_efi")
     extra_opts = list(boot.get("cmdline", []))
     opts = base_opts + [o for o in extra_opts if o not in base_opts]
 
@@ -401,10 +421,18 @@ def main() -> int:
     ap.add_argument("--firmware-repo", type=Path, help="Optional path to shared Project-ChromaOS/firmware repo")
     ap.add_argument("--gzip", action="store_true", help="Compress output .img to .img.gz")
     ap.add_argument("--keep-work", action="store_true", help="Keep temporary working directory")
+    ap.add_argument("--allow-device-hooks", action="store_true",
+                    help="Run reviewed build scripts declared in device.yaml")
     args = ap.parse_args()
 
     device_dir = args.device.resolve()
     cfg = load_yaml(device_dir / "device.yaml")
+    hooks = device_hooks(device_dir, cfg, allow=args.allow_device_hooks)
+    linux_seed = cfg.get("features", {}).get("linux_seed")
+    if linux_seed and not args.allow_device_hooks:
+        ap.error("Review linux_seed and enable --allow-device-hooks before installing a mapped guest")
+    if linux_seed and (args.linux_rootfs or not cfg["features"].get("crostini_bridge")):
+        ap.error("linux_seed requires crostini_bridge without --linux-rootfs")
     codename = cfg["device"]["codename"]
     kver = cfg["kernel"]["version"]
 
@@ -412,7 +440,10 @@ def main() -> int:
     try:
         print(f"=== [1/6] Building universal initramfs ===")
         initrd_path = work_dir / "initrd-chroma.img"
-        run(["bash", str(CHROMA_ROOT / "initramfs/build_initrd.sh"), str(initrd_path)])
+        initrd_cmd = ["bash", str(CHROMA_ROOT / "initramfs/build_initrd.sh"), str(initrd_path)]
+        if "initramfs" in hooks:
+            initrd_cmd.append(str(hooks["initramfs"]))
+        run(initrd_cmd)
 
         print(f"=== [2/6] Converting & resizing VMware base ({args.size_gb} GiB) ===")
         raw_img = work_dir / "chroma.raw"
@@ -462,11 +493,15 @@ def main() -> int:
             cc_repo = args.cros_container.resolve() if args.cros_container else (CHROMA_ROOT.parent / "cros-container")
             cc_fallback = CHROMA_ROOT / "common/cros-container"
             if cfg.get("features", {}).get("crostini_bridge", True):
+                if linux_seed and not (cc_repo / "mapped/cros-container.conf").is_file():
+                    raise ValueError("Missing native cros-container implementation")
                 if (cc_repo / "upstart").is_dir():
                     copy_tree(cc_repo / "upstart", rootfs / "etc/init")
                     copy_tree(cc_repo / "dbus", rootfs / "etc/dbus-1/system.d")
                     copy_tree(cc_repo / "dlc", rootfs / "opt/google/dlc")
-                    if (cc_repo / "bin/vsh").is_file():
+                    if linux_seed:
+                        install_mapped_linux(rootfs, cc_repo, (device_dir / linux_seed).resolve())
+                    elif (cc_repo / "bin/vsh").is_file():
                         (rootfs / "usr/bin").mkdir(parents=True, exist_ok=True)
                         shutil.copy2(cc_repo / "bin/vsh", rootfs / "usr/bin/vsh")
                         (rootfs / "usr/bin/vsh").chmod(0o4755)
@@ -491,6 +526,8 @@ def main() -> int:
                 print(" ", note)
             dri_nodes = [tuple(x) for x in cfg.get("android", {}).get("dri_devices", [[226, 0, "/dev/dri/card0"], [226, 1, "/dev/dri/card1"]])]
             print("  android:", patch_android_config(rootfs, dri_nodes))
+            if "rootfs" in hooks:
+                run([sys.executable, "-IB", str(hooks["rootfs"]), str(rootfs), str(CHROMA_ROOT)])
             for note in patch_udev_and_ui_pre_start(
                 rootfs,
                 cfg.get("boot", {}).get("early_modules", []),
@@ -509,7 +546,7 @@ def main() -> int:
         print(f"=== [4/6] Patching STATE partition ===")
         state_p = parts["STATE"]
         with LoopMount(raw_img, state_p["offset"], state_p["size"], work_dir / "mnt_state") as statefs:
-            if cfg.get("features", {}).get("crostini_bridge", True):
+            if cfg.get("features", {}).get("crostini_bridge", True) and not linux_seed:
                 if (cc_repo / "lib/cros-container").is_dir():
                     copy_tree(cc_repo / "lib/cros-container", statefs / "dev_image/lib/cros-container")
                     if (cc_repo / "guest/xwayland-run").is_file():

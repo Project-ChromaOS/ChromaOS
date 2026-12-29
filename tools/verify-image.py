@@ -18,6 +18,9 @@ import tempfile
 import zlib
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from common.device_hooks import device_hooks, load_manifest  # noqa: E402
+
 
 def check_gpt_crc(img: Path) -> None:
     size = img.stat().st_size
@@ -50,9 +53,17 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Verify built Project ChromaOS output directory")
     ap.add_argument("--release", required=True, type=Path, help="Built release directory")
     ap.add_argument("--kver", required=True, help="Expected kernel version under /lib/modules")
+    ap.add_argument("--device", type=Path, help="Device directory for additional image checks")
+    ap.add_argument("--allow-device-hooks", action="store_true", help="Run a reviewed device verification script")
     args = ap.parse_args()
 
     rel = args.release.resolve()
+    hooks = {}
+    if args.device:
+        hooks = device_hooks(args.device, load_manifest(args.device / "device.yaml"),
+                             allow=args.allow_device_hooks)
+    elif args.allow_device_hooks:
+        ap.error("--allow-device-hooks requires --device")
     work = Path(tempfile.mkdtemp(prefix="chroma-verify-"))
     try:
         # 1. Verify SHA256SUMS.txt
@@ -152,6 +163,9 @@ def main() -> int:
             assert (mnt / "etc/init/binderfs.conf").is_file(), "Missing binderfs.conf"
             assert (mnt / "sbin/chromeos_startup.bin").is_file(), "Missing chromeos_startup.bin"
             assert (mnt / "usr/sbin/dlcservice.real").is_file(), "Missing dlcservice.real"
+            if "verify" in hooks:
+                subprocess.run([sys.executable, "-IB", hooks["verify"], mnt, esp, entries[0], args.kver],
+                               check=True)
             dis = subprocess.check_output(
                 ["aarch64-linux-gnu-objdump", "-d", str(mnt / "usr/lib64/libbrillo-storage.so")],
                 text=True,

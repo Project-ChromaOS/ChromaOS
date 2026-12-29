@@ -33,6 +33,9 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
+#ifdef CHROMA_DEVICE_INIT
+#include <sys/wait.h>
+#endif
 
 #ifndef LO_FLAGS_PARTSCAN
 #define LO_FLAGS_PARTSCAN 8
@@ -65,6 +68,28 @@ static void log_msg(const char *fmt, ...) {
     fprintf(stderr, "chroma-init: %s", buf);
 }
 
+#ifdef CHROMA_DEVICE_INIT
+/* Only run the initramfs executable, never a similarly named program on ROOT-A. */
+static int in_initramfs = 1;
+
+static int device_init(const char *phase) {
+    pid_t child = fork();
+    int status;
+
+    if (child < 0)
+        return -1;
+    if (!child) {
+        execl("/device-init", "device-init", phase, NULL);
+        _exit(127);
+    }
+    while (waitpid(child, &status, 0) < 0) {
+        if (errno != EINTR)
+            return -1;
+    }
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : -1;
+}
+#endif
+
 static void die(const char *fmt, ...) {
     char buf[512];
     va_list ap;
@@ -72,6 +97,10 @@ static void die(const char *fmt, ...) {
     vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
     log_msg("FATAL: %s", buf);
+#ifdef CHROMA_DEVICE_INIT
+    if (in_initramfs)
+        device_init("fatal");
+#endif
     log_msg("Dropping to emergency idle / console in 10s...");
     sleep(10);
     if (access("/bin/sh", X_OK) == 0)
@@ -363,7 +392,7 @@ static int setup_loop_image(const char *img_file, int rootpart,
 int main(int argc, char **argv) {
     struct cmdline_cfg cfg;
     char host_dev[128], matched_label[160], img_full[384], root_dev[128];
-    int direct_mode = 0;
+    int keep_host_private = 0;
 
     mkdir_p("/dev", 0755);
     mkdir_p("/proc", 0555);
@@ -378,10 +407,14 @@ int main(int argc, char **argv) {
     kmsg_fd = open("/dev/kmsg", O_WRONLY);
     log_msg("Starting Project ChromaOS universal initramfs bootstrap...");
 
+#ifdef CHROMA_DEVICE_INIT
+    if (device_init("early") < 0)
+        die("Device initialization failed");
+#endif
     parse_cmdline(&cfg);
 
     if (cfg.rootdev[0]) {
-        direct_mode = 1;
+        keep_host_private = 1;
         if (!strncmp(cfg.rootdev, "PARTLABEL=", 10)) {
             int ok = -1;
             for (int i = 0; i < cfg.wait_sec * 5; i++) {
@@ -427,6 +460,12 @@ int main(int argc, char **argv) {
             die("Failed to mount host partition %s (fstype=%s): %s",
                 host_dev, cfg.fstype, strerror(errno));
 
+#ifdef CHROMA_DEVICE_INIT
+        if (device_init("host-mounted") < 0)
+            die("Device host mount setup failed");
+        if (access("/private-host", F_OK) == 0)
+            keep_host_private = 1;
+#endif
         if (locate_image_file(&cfg, "/mnt/host", img_full, sizeof(img_full)) < 0)
             die("Could not locate disk image on %s", host_dev);
 
@@ -443,7 +482,7 @@ int main(int argc, char **argv) {
     mount("/dev", "/newroot/dev", NULL, MS_MOVE, NULL);
     mount("/proc", "/newroot/proc", NULL, MS_MOVE, NULL);
     mount("/sys", "/newroot/sys", NULL, MS_MOVE, NULL);
-    if (!direct_mode) {
+    if (!keep_host_private) {
         if (access("/newroot/mnt/windata", F_OK) == 0)
             mount("/mnt/host", "/newroot/mnt/windata", NULL, MS_MOVE, NULL);
         else if (access("/newroot/mnt/chroma_host", F_OK) == 0)
@@ -460,6 +499,9 @@ int main(int argc, char **argv) {
 
     if (chdir("/newroot") < 0)
         die("chdir(/newroot) failed: %s", strerror(errno));
+#ifdef CHROMA_DEVICE_INIT
+    in_initramfs = 0;
+#endif
     if (mount(".", "/", NULL, MS_MOVE, NULL) < 0)
         die("mount --move . / failed: %s", strerror(errno));
     if (chroot(".") < 0)

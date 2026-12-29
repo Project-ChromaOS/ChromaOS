@@ -1,5 +1,11 @@
 # Device Porting Guide
 
+Use `--fydeos` (or `--vmware`) to select the base image. For a read-only
+hardware clock, set `features.sync_hwclock: false` to keep network and
+disk time synchronization without writing the RTC. Set `boot.audit: userspace`
+to let auditd enable auditing during startup. Set `overlays.soc_state: false`
+when the board supplies its own SoC files and the STATE overlay would mask them.
+
 To bring up a new ARM64 Android tablet or phone on **Project ChromaOS**, use [`Project-ChromaOS/build`](https://github.com/Project-ChromaOS/build) (`TASK=new-board`) or `tools/new-device.py` directly:
 
 ```bash

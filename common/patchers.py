@@ -17,13 +17,30 @@ from pathlib import Path
 from typing import Iterable
 
 
+def configure_tlsdated_clock(rootfs: Path) -> str:
+    """Keep network time and the disk timestamp on machines with a read-only RTC."""
+    config = rootfs / "etc/tlsdate/tlsdated.conf"
+    if not config.is_file():
+        return "skipped (tlsdated.conf not found)"
+    original = config.read_text(encoding="utf-8")
+    updated, matches = re.subn(
+        r"(?m)^(should-sync-hwclock[ \t]+)(?:yes|no)(?=[ \t]*(?:#|$))",
+        r"\g<1>no", original,
+    )
+    if matches != 1:
+        raise ValueError("Expected one should-sync-hwclock option in tlsdated.conf")
+    if original != updated:
+        config.write_text(updated, encoding="utf-8")
+    return "kept hardware RTC read-only"
+
+
 def patch_libbrillo_storage(rootfs: Path) -> str:
     """
     Fix brillo::LoopDeviceManager::SearchLoopDevicePaths for loop.max_part=15.
 
     With max_part=15, Linux assigns 16 minor numbers per loop device
     (minor = loop_idx * 16 + part). Upstream libbrillo passes raw `minor`
-    into LoopDevice(device_number, ...), so we patch `mov x1, x<reg>` to
+    into LoopDevice(device_number, ...), so we patch a 32- or 64-bit MOV to
     `lsr w1, w<reg>, #4` right before `bl LoopDevice::LoopDevice(...)`.
     """
     so_path = rootfs / "usr/lib64/libbrillo-storage.so"
@@ -48,7 +65,7 @@ def patch_libbrillo_storage(rootfs: Path) -> str:
     insn_pat = re.compile(r"^\s*([0-9a-f]+):\s+([0-9a-f]{8})\s+(.*)$")
 
     for line in res.stdout.splitlines():
-        if "<_ZN6brillo17LoopDeviceManager21SearchLoopDevicePathsEi" in line:
+        if re.match(r"^[0-9a-f]+ <_ZN6brillo17LoopDeviceManager21SearchLoopDevicePathsEi[@>]", line):
             in_fn = True
             prev_addr = prev_word = None
             continue
@@ -69,8 +86,9 @@ def patch_libbrillo_storage(rootfs: Path) -> str:
             # Already `lsr w1, w<Rn>, #4` -> 0x53047c01 | (Rn << 5)
             if (prev_word & 0xFFFFFC1F) == 0x53047C01:
                 already_patched += 1
-            # `mov x1, x<Rm>` in AArch64 is `orr x1, xzr, x<Rm>` -> 0xaa0003e1 | (Rm << 16)
-            elif (prev_word & 0xFFE0FFFF) == 0xAA0003E1:
+            # ORR {W,X}1, {W,X}ZR, {W,X}m. The constructor takes an int.
+            # FydeOS Pi 5 uses W registers and VMware uses X registers.
+            elif (prev_word & 0x7FE0FFFF) == 0x2A0003E1 and prev_addr + 4 == addr:
                 rm = (prev_word >> 16) & 0x1F
                 patches.append((prev_addr, prev_word, 0x53047C01 | (rm << 5)))
 

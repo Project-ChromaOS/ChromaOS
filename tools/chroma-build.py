@@ -2,7 +2,7 @@
 """
 Project ChromaOS Universal Bare-Metal Image Builder
 
-Converts an official FydeOS for VMware (ARM64) image (.vmdk / .ova / .raw)
+Converts an ARM64 FydeOS image (.vmdk / .ova / .raw / .img)
 into a portable, flashable bare-metal target package driven by a device's
 declarative `device.yaml` manifest.
 """
@@ -25,6 +25,7 @@ CHROMA_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(CHROMA_ROOT))
 
 from common.patchers import (
+    configure_tlsdated_clock,
     patch_android_config,
     patch_chrome_flags,
     patch_chromeos_startup,
@@ -158,6 +159,13 @@ def resize_gpt_and_state(raw_path: Path, size_gb: int) -> dict[str, dict]:
             raise RuntimeError(f"Partition {name} overlaps target disk size {size_gb} GiB")
 
     with raw_path.open("r+b") as f:
+        # The FydeOS guest image has a single protective MBR entry. Its
+        # sector count must follow the resized GPT. Leave hybrid MBRs alone.
+        mbr = f.read(512)
+        if (mbr[510:512] == b"\x55\xaa" and mbr[450] == 0xee and
+                not any(mbr[466:510:16]) and struct.unpack_from("<I", mbr, 454)[0] == 1):
+            f.seek(458)
+            f.write(struct.pack("<I", min(total_sectors - 1, 0xffffffff)))
         f.seek(512)
         hdr = bytearray(f.read(512))
         hdr_sz = struct.unpack("<I", hdr[12:16])[0]
@@ -336,9 +344,12 @@ def build_esp_tree(
     shutil.copy2(dtb_src, payload_dir / dtb_src.name)
     shutil.copy2(initrd_path, payload_dir / initrd_path.name)
 
+    # audit=0 permanently disables the audit socket. Omitting the option
+    # lets auditd enable it after boot without queueing early boot events.
+    audit = boot.get("audit", False)
     base_opts = [
         "acpi=off",
-        "audit=0",
+        *([] if audit == "userspace" else ["audit=1" if audit else "audit=0"]),
         "loop.max_part=15",
         "console=tty0",
         "loglevel=4",
@@ -391,7 +402,7 @@ def write_sha256sums(out_dir: Path) -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Build a portable Project ChromaOS flashable release.")
-    ap.add_argument("--vmware", required=True, type=Path, help="Path to FydeOS VMware .vmdk / .ova / .raw")
+    ap.add_argument("--vmware", "--fydeos", required=True, type=Path, help="FydeOS ARM64 base (.vmdk, .ova, .raw or .img)")
     ap.add_argument("--device", required=True, type=Path, help="Path to device_<vendor>/<codename> directory")
     ap.add_argument("--out", required=True, type=Path, help="Output release directory")
     ap.add_argument("--mode", choices=["loopback", "raw", "both"], default="loopback")
@@ -414,7 +425,7 @@ def main() -> int:
         initrd_path = work_dir / "initrd-chroma.img"
         run(["bash", str(CHROMA_ROOT / "initramfs/build_initrd.sh"), str(initrd_path)])
 
-        print(f"=== [2/6] Converting & resizing VMware base ({args.size_gb} GiB) ===")
+        print(f"=== [2/6] Converting & resizing FydeOS base ({args.size_gb} GiB) ===")
         raw_img = work_dir / "chroma.raw"
         convert_input_to_raw(args.vmware.resolve(), raw_img, work_dir)
         parts = resize_gpt_and_state(raw_img, args.size_gb)
@@ -487,6 +498,8 @@ def main() -> int:
 
             # 3f. Surgical universal patchers
             print("  libbrillo-storage:", patch_libbrillo_storage(rootfs))
+            if cfg.get("features", {}).get("sync_hwclock") is False:
+                print("  tlsdated:", configure_tlsdated_clock(rootfs))
             for note in patch_chromeos_startup(rootfs, loopback_mode=(args.mode != "raw")):
                 print(" ", note)
             dri_nodes = [tuple(x) for x in cfg.get("android", {}).get("dri_devices", [[226, 0, "/dev/dri/card0"], [226, 1, "/dev/dri/card1"]])]
@@ -550,7 +563,7 @@ def main() -> int:
                         encoding="utf-8",
                     )
                     print("  pre-baked Linux container rootfs into STATE/debian13/rootfs")
-            if gpu_profile:
+            if gpu_profile and cfg.get("overlays", {}).get("soc_state", True):
                 soc_state = CHROMA_ROOT / "soc" / gpu_profile / "state"
                 copy_tree(soc_state, statefs)
             dev_state = device_dir / cfg.get("overlays", {}).get("state", "state-overlay")
@@ -591,7 +604,7 @@ def main() -> int:
                     with raw_img.open("rb") as fin, gzip.open(gz_target, "wb", compresslevel=6) as fout:
                         shutil.copyfileobj(fin, fout, length=4 * 1024 * 1024)
             else:
-                shutil.copyfile(raw_img, img_target)
+                run(["cp", "--sparse=always", str(raw_img), str(img_target)])
 
         if args.mode in ("raw", "both"):
             raw_out_img = work_dir / f"chroma-{codename}-raw.img"

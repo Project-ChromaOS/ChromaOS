@@ -43,6 +43,11 @@ def check_gpt_crc(img: Path) -> None:
         bhdr_zero = bytearray(bhdr)
         struct.pack_into("<I", bhdr_zero, 16, 0)
         assert (zlib.crc32(bhdr_zero[:bhdr_sz]) & 0xFFFFFFFF) == b_orig_crc, "Backup GPT header CRC mismatch"
+        backup_lba, b_num, b_size, b_crc = struct.unpack_from("<QIII", bhdr, 72)
+        assert (b_num, b_size, b_crc) == (num_parts, part_sz, tbl_crc), "Inconsistent GPT arrays"
+        assert struct.unpack_from("<QQ", bhdr, 24) == (total_sectors - 1, 1), "Wrong backup GPT geometry"
+        f.seek(backup_lba * 512)
+        assert f.read(len(tbl)) == tbl, "Backup GPT partition array mismatch"
     print(f"[PASS] GPT primary + backup CRC32 verified ({size / (1024**3):.2f} GiB)")
 
 
@@ -51,6 +56,8 @@ def main() -> int:
     ap.add_argument("--release", required=True, type=Path, help="Built release directory")
     ap.add_argument("--kver", required=True, help="Expected kernel version under /lib/modules")
     args = ap.parse_args()
+    if not __debug__:
+        ap.error("Verification requires Python assertions")
 
     rel = args.release.resolve()
     work = Path(tempfile.mkdtemp(prefix="chroma-verify-"))

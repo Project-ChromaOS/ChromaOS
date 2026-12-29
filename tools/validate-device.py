@@ -53,6 +53,10 @@ def validate_device_dir(device_dir: Path, strict_files: bool = False) -> list[st
         elif not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", val):
             errors.append(f"device.{key} ({val!r}) contains invalid characters")
 
+    overlays = cfg.get("overlays", {})
+    if not isinstance(overlays, dict) or not isinstance(overlays.get("soc_state", True), bool):
+        errors.append("overlays.soc_state must be boolean")
+
     gpu_profile = device.get("gpu_profile")
     if gpu_profile is not None:
         if not isinstance(gpu_profile, str) or not gpu_profile.strip():
